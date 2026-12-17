@@ -1,0 +1,21 @@
+gradle.settingsEvaluated { settings ->
+    settings.dependencyResolutionManagement.repositories.each { repo ->
+        if (repo.name == 'Google') {
+            repo.content {
+                includeGroupByRegex 'androidx[.].*'
+                includeGroupByRegex 'com[.]android([.].*)?'
+                includeGroupByRegex 'com[.]google[.].*'
+                includeGroupByRegex 'com[.]googlecode[.].*'
+            }
+        }
+    }
+}
+gradle.beforeProject { project ->
+    ['com.android.application', 'com.android.library'].each { pluginName ->
+        project.pluginManager.withPlugin(pluginName) {
+            project.androidComponents.finalizeDsl { ext ->
+                if (ext.compileSdk == 37) ext.compileSdkMinor = 0
+            }
+        }
+    }
+}
