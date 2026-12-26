@@ -16,16 +16,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: playit-desktop-v1
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Extract reviewed source
         shell: pwsh
         run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v1/Playit-Desktop-Source.zip" -OutFile Playit-Desktop-Source.zip -ErrorAction Stop
           if ((Get-FileHash Playit-Desktop-Source.zip -Algorithm SHA256).Hash.ToLower() -ne 'b96e055af2fa085e9f50b32551b27641492a12e61a81165d0d52cfc9bfdb37af') { throw 'Source archive hash mismatch' }
           Expand-Archive -LiteralPath Playit-Desktop-Source.zip -DestinationPath build-input
       - uses: actions/setup-python@v5
@@ -71,10 +68,6 @@ jobs:
       contents: write
     if: github.ref == 'refs/heads/playit-desktop-v1'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: playit-desktop-v1
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: Playit-Windows-x64
@@ -85,7 +78,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          curl --fail --location --silent --show-error "https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v1/Playit-Desktop-Source.zip" --output Playit-Desktop-Source.zip
           echo "b96e055af2fa085e9f50b32551b27641492a12e61a81165d0d52cfc9bfdb37af  Playit-Desktop-Source.zip" | sha256sum --check
+          unzip -p Playit-Desktop-Source.zip README-Desktop.md > README-Desktop.md
           cd release-out
           sha256sum --check Playit-Windows-x64.sha256
           unzip -t Playit-Windows-x64.zip
