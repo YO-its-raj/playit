@@ -17,12 +17,17 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: playit-desktop-v1
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Extract reviewed source
         shell: pwsh
-        run: Expand-Archive -LiteralPath Playit-Desktop-Source.zip -DestinationPath build-input
+        run: |
+          if ((Get-FileHash Playit-Desktop-Source.zip -Algorithm SHA256).Hash.ToLower() -ne 'b96e055af2fa085e9f50b32551b27641492a12e61a81165d0d52cfc9bfdb37af') { throw 'Source archive hash mismatch' }
+          Expand-Archive -LiteralPath Playit-Desktop-Source.zip -DestinationPath build-input
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -67,6 +72,9 @@ jobs:
     if: github.ref == 'refs/heads/playit-desktop-v1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: playit-desktop-v1
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: Playit-Windows-x64
@@ -77,6 +85,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "b96e055af2fa085e9f50b32551b27641492a12e61a81165d0d52cfc9bfdb37af  Playit-Desktop-Source.zip" | sha256sum --check
           cd release-out
           sha256sum --check Playit-Windows-x64.sha256
           unzip -t Playit-Windows-x64.zip
@@ -85,4 +94,4 @@ jobs:
             echo 'Preview tag already exists; refusing to replace it.'
             exit 1
           fi
-          gh release create v1.1.0-desktop-preview --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Playit Desktop 1.1.0 (Windows Preview)' --notes-file README-Desktop.md release-out/Playit-Windows-x64.zip release-out/Playit-Windows-x64.sha256 Playit-Desktop-Source.zip
+          gh release create v1.1.0-desktop-preview --repo "$GITHUB_REPOSITORY" --target playit-desktop-v1 --prerelease --title 'Playit Desktop 1.1.0 (Windows Preview)' --notes-file README-Desktop.md release-out/Playit-Windows-x64.zip release-out/Playit-Windows-x64.sha256 Playit-Desktop-Source.zip
