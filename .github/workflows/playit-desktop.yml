@@ -1,0 +1,88 @@
+name: Playit Desktop Windows Preview
+on:
+  push:
+    branches: [playit-desktop-v1]
+    paths:
+      - 'Playit-Desktop-Source.zip'
+      - '.github/workflows/playit-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playit-desktop-preview
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Extract reviewed source
+        shell: pwsh
+        run: Expand-Archive -LiteralPath Playit-Desktop-Source.zip -DestinationPath build-input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Sync service integration tests
+        working-directory: build-input/sync
+        run: python -m unittest discover -v
+      - name: Install JavaScript build tooling
+        working-directory: build-input/desktop
+        run: npm ci
+      - name: Run desktop tests
+        working-directory: build-input/desktop
+        run: npm test
+      - name: Test native Rust
+        working-directory: build-input/desktop/src-tauri
+        run: cargo test --locked --release
+      - name: Build Windows native executable
+        working-directory: build-input/desktop
+        run: npm run tauri -- build --no-bundle
+      - name: Package release candidates
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath build-input/desktop/src-tauri/target/release/playit-desktop.exe -ErrorAction Stop
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          Copy-Item -LiteralPath $exe.FullName -Destination out/Playit.exe
+          Copy-Item build-input/desktop/README.md out/README.md
+          Copy-Item build-input/LICENSE out/LICENSE
+          Compress-Archive -LiteralPath out/Playit.exe,out/README.md,out/LICENSE -DestinationPath Playit-Windows-x64.zip
+          (Get-FileHash Playit-Windows-x64.zip -Algorithm SHA256).Hash.ToLower() + '  Playit-Windows-x64.zip' | Set-Content -Encoding ascii Playit-Windows-x64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Playit-Windows-x64
+          path: |
+            Playit-Windows-x64.zip
+            Playit-Windows-x64.sha256
+          if-no-files-found: error
+          retention-days: 30
+  publish-preview:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: github.ref == 'refs/heads/playit-desktop-v1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Playit-Windows-x64
+          path: release-out
+      - name: Verify artifact and publish Windows preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-out
+          sha256sum --check Playit-Windows-x64.sha256
+          unzip -t Playit-Windows-x64.zip
+          cd ..
+          if gh release view v1.1.0-desktop-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Preview tag already exists; refusing to replace it.'
+            exit 1
+          fi
+          gh release create v1.1.0-desktop-preview --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Playit Desktop 1.1.0 (Windows Preview)' --notes-file README-Desktop.md release-out/Playit-Windows-x64.zip release-out/Playit-Windows-x64.sha256 Playit-Desktop-Source.zip
