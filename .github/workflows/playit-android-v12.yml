@@ -33,8 +33,18 @@ jobs:
         run: |
           set -euo pipefail
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
-          sdkmanager --licenses < <(yes)
-          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          sdk_root="$RUNNER_TEMP/playit-android-sdk"
+          mkdir -p "$sdk_root/cmdline-tools" "$RUNNER_TEMP/sdk-download"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/sdk-download/tools.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/sdk-download/tools.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/sdk-download/tools.zip" -d "$RUNNER_TEMP/sdk-download"
+          mv "$RUNNER_TEMP/sdk-download/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$sdk_root" --licenses < <(yes)
+          "$sdkmanager" --sdk_root="$sdk_root" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Reconstruct exact isolated Playit source
         run: |
           python3 build-input/android/prepare_android.py build-input/Playit-Android-Source-Snapshot.zip preview-checkout --preview
