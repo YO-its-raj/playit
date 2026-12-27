@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SOURCE_URL: "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview/Playit-Android-10.5.0-Preview-Source.zip"
-  SOURCE_SHA256: "799cba4d318c72f864e0f07e01b3e5daca4e5bc61aec3752653695d02e54bd52"
+  SOURCE_URL: "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview-sdkfix/Playit-Android-10.5.0-Preview-Source.zip"
+  SOURCE_SHA256: "f097593c17273fb3168d98902664d1f7ce4cfb1a1f3946ebe07aa46463ceb9d4"
   GRADLE_VERSION: "9.3.1"
   GRADLE_BIN_SHA256: "b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06"
   GRADLE_WRAPPER_SHA256: "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13"
@@ -48,15 +48,15 @@ jobs:
           import hashlib, io, os, pathlib, re, stat, urllib.parse, urllib.request, wave, zipfile
 
           source_url = os.environ["SOURCE_URL"]
-          expected_url = "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview/Playit-Android-10.5.0-Preview-Source.zip"
+          expected_url = "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview-sdkfix/Playit-Android-10.5.0-Preview-Source.zip"
           if source_url != expected_url:
               raise SystemExit("Unexpected source release asset URL")
           source_sha = os.environ["SOURCE_SHA256"]
-          if source_sha != "799cba4d318c72f864e0f07e01b3e5daca4e5bc61aec3752653695d02e54bd52":
+          if source_sha != "f097593c17273fb3168d98902664d1f7ce4cfb1a1f3946ebe07aa46463ceb9d4":
               raise SystemExit("Unexpected immutable source digest")
 
           archive = pathlib.Path("Playit-Android-10.5.0-Preview-Source.zip")
-          expected_size = 54192428
+          expected_size = 54192534
           limit = expected_size
           digest = hashlib.sha256()
           total = 0
@@ -176,7 +176,7 @@ jobs:
           ]
           if any(x not in gradle for x in checks):
               raise SystemExit("Unexpected package, version, SDK or flavor configuration")
-          if 'androidGradlePlugin = "9.0.0"' not in (root / "gradle/libs.versions.toml").read_text():
+          if 'androidGradlePlugin = "9.1.1"' not in (root / "gradle/libs.versions.toml").read_text():
               raise SystemExit("Unexpected AGP version")
           credential_patterns = [
               rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
@@ -373,7 +373,7 @@ jobs:
           The archive is the complete corresponding GPL source used as input. The only CI source modification
           is adding the official Gradle distributionSha256Sum when absent; the final properties file is included.
           No credentials or production signing key are used. The build uses Temurin JDK 21,
-          Android API 37, AGP 9.0.0 (upstream pin; API 37 exceeds its documented max),
+          Android API 37, AGP 9.1.1 (supports stable API 37.0),
           Gradle 9.3.1, SDK Build Tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1.
           Build command:
             ./gradlew :app:assembleArm64FossFast --no-configuration-cache --no-build-cache --console=plain --warning-mode summary --max-workers=2
