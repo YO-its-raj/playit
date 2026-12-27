@@ -1,0 +1,363 @@
+name: Playit Android 10.5.0 local-only ARM64 preview validation
+
+# Native validation triggers only when this workflow is committed to main,
+# or manually rerun. Upload and verify the exact corresponding source ZIP
+# as the named source-only prerelease asset first. No binary release is created.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/playit-android-v1.3-native.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playit-android-105-preview
+  cancel-in-progress: false
+
+env:
+  SOURCE_URL: "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview/Playit-Android-10.5.0-Preview-Source.zip"
+  SOURCE_SHA256: "799cba4d318c72f864e0f07e01b3e5daca4e5bc61aec3752653695d02e54bd52"
+  GRADLE_VERSION: "9.3.1"
+  GRADLE_BIN_SHA256: "b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06"
+  GRADLE_WRAPPER_SHA256: "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13"
+  SDK_PLATFORM: "37"
+  BUILD_TOOLS: "36.0.0"
+  NDK_VERSION: "27.0.12077973"
+  CMAKE_VERSION: "3.22.1"
+  APP_ID: "com.mochy.mochymusic.playitpreview"
+  VERSION_CODE: "87"
+  VERSION_NAME: "10.5.0 build#1327"
+  APK_NAME: "Playit-Android-Preview-arm64.apk"
+
+jobs:
+  android-arm64-preview:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Retrieve and validate exact source archive before any code runs
+        shell: python
+        run: |
+          import hashlib, io, os, pathlib, re, stat, urllib.parse, urllib.request, wave, zipfile
+
+          source_url = os.environ["SOURCE_URL"]
+          expected_url = "https://github.com/YO-its-raj/playit/releases/download/android-source-10.5.0-preview/Playit-Android-10.5.0-Preview-Source.zip"
+          if source_url != expected_url:
+              raise SystemExit("Unexpected source release asset URL")
+          source_sha = os.environ["SOURCE_SHA256"]
+          if source_sha != "799cba4d318c72f864e0f07e01b3e5daca4e5bc61aec3752653695d02e54bd52":
+              raise SystemExit("Unexpected immutable source digest")
+
+          archive = pathlib.Path("Playit-Android-10.5.0-Preview-Source.zip")
+          expected_size = 54192428
+          limit = expected_size
+          digest = hashlib.sha256()
+          total = 0
+          allowed_redirect_hosts = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+
+          def allowed_asset_url(value):
+              try:
+                  p = urllib.parse.urlsplit(value)
+                  return (p.scheme == "https" and p.hostname in allowed_redirect_hosts
+                          and p.port in (None,443) and p.username is None and p.password is None
+                          and bool(p.path) and not p.fragment)
+              except (ValueError, TypeError):
+                  return False
+
+          class AssetRedirect(urllib.request.HTTPRedirectHandler):
+              max_redirections = 3
+              max_repeats = 1
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if not allowed_asset_url(newurl):
+                      raise ValueError("Unexpected source release asset redirect")
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          opener = urllib.request.build_opener(AssetRedirect())
+          # GitHub may move release assets behind expiring signed URLs. The digest
+          # and exact length pin the bytes, independent of mutable release tags.
+          # Do not log the expiring signed URL or query.
+          with opener.open(source_url, timeout=180) as response, archive.open("xb") as out:
+              if response.geturl() != source_url and not allowed_asset_url(response.geturl()):
+                  raise SystemExit("Unexpected source asset download origin")
+              while chunk := response.read(1024 * 1024):
+                  total += len(chunk)
+                  if total > limit:
+                      raise SystemExit("Source asset exceeded pinned size")
+                  digest.update(chunk)
+                  out.write(chunk)
+          if total != expected_size or digest.hexdigest() != source_sha:
+              raise SystemExit("Source asset size or SHA-256 mismatch")
+
+          root = pathlib.Path("source")
+          root.mkdir(exist_ok=False)
+          blocked_suffixes = {
+              ".apk", ".aab", ".dex", ".so", ".aar", ".jks", ".key", ".pem", ".p12",
+              ".pfx", ".pkcs12", ".keystore", ".mp3", ".flac", ".ogg", ".opus",
+              ".aac", ".m4a", ".m4p", ".mp4", ".webm", ".mkv", ".avi", ".mov", ".mochypck"
+          }
+          blocked_names = {"local.properties", ".env", "google-services.json", "secrets.properties", "keystore.properties"}
+          allowed_wav = {
+              "app/src/main/res/raw/wrapped_theme.wav",
+              "app/src/main/res/raw/gacha_win.wav",
+              "app/src/main/res/raw/gacha_tick.wav",
+          }
+          required = {
+              "LICENSE", "NOTICE", "PLAYIT-LOCAL-PREVIEW.md", "PLAYIT-ANDROID-UPDATES.md",
+              "tools/playit/check_local_preview.py", "tools/verify_playit_manual_updates.py",
+              "gradlew", "settings.gradle.kts", "build.gradle.kts",
+              "app/build.gradle.kts", "app/src/main/AndroidManifest.xml",
+              "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar",
+              "gradle/libs.versions.toml", "gradle/gradle-daemon-jvm.properties"
+          }
+          seen = set()
+          seen_casefold = set()
+          with zipfile.ZipFile(archive) as z:
+              entries = z.infolist()
+              if len(entries) > 35000 or sum(e.file_size for e in entries) > 350 * 1024 * 1024:
+                  raise SystemExit("Source ZIP exceeds entry or expanded-size limit")
+              for e in entries:
+                  name = e.filename.rstrip("/")
+                  parts = name.split("/")
+                  if not name or "\\" in name or ":" in name or any(not p or p in {".", ".."} for p in parts):
+                      raise SystemExit("Unsafe ZIP path")
+                  if any(ord(c) < 32 for c in name):
+                      raise SystemExit("Unsafe path control character")
+                  if name.casefold() in seen_casefold:
+                      raise SystemExit("Duplicate ZIP entry")
+                  seen_casefold.add(name.casefold())
+                  mode = e.external_attr >> 16
+                  if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                      raise SystemExit("Symlinks and other non-regular files are forbidden")
+                  if ".git" in parts or ".gradle" in parts or "build" in parts or "node_modules" in parts:
+                      # The source contains package names called build only if explicitly reviewed.
+                      raise SystemExit("Generated output/repository metadata not allowed in the source ZIP")
+                  path = pathlib.PurePosixPath(name)
+                  if path.name.casefold() in blocked_names or path.suffix.casefold() in blocked_suffixes:
+                      raise SystemExit("Private material, media, or opaque compiled binary in source archive: " + name)
+                  if path.suffix.casefold() == ".jar" and name != "gradle/wrapper/gradle-wrapper.jar":
+                      raise SystemExit("Unexpected binary JAR")
+                  if e.is_dir():
+                      (root / name).mkdir(parents=True, exist_ok=True)
+                      continue
+                  if path.suffix.casefold() == ".wav":
+                      if name not in allowed_wav:
+                          raise SystemExit("Unexpected WAV; preview may bundle only the documented silent UI fixtures")
+                      with wave.open(io.BytesIO(z.read(e)), "rb") as wav:
+                          if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) != (1, 2, 22050, 2205):
+                              raise SystemExit("Silent UI fixture format mismatch")
+                          if any(wav.readframes(wav.getnframes())):
+                              raise SystemExit("Unexpected non-silent audio fixture")
+                  dst = root / name
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(e) as src, dst.open("xb") as out:
+                      while chunk := src.read(1024 * 1024):
+                          out.write(chunk)
+                  seen.add(name)
+          if not required.issubset(seen):
+              raise SystemExit("Incomplete corresponding source: missing " + repr(sorted(required - seen)))
+          if not any(x.startswith("modules/") for x in seen) or not any(x.startswith("providers/") for x in seen):
+              raise SystemExit("Expected all modules and providers of this full source version")
+          if "GNU GENERAL PUBLIC LICENSE" not in (root / "LICENSE").read_text():
+              raise SystemExit("Preserve original full GPL license")
+          gradle = (root / "app/build.gradle.kts").read_text()
+          checks = [
+              'applicationId = "com.mochy.mochymusic"',
+              'applicationIdSuffix = ".playitpreview"',
+              'versionCode = 87', 'versionName = "10.5.0 build#1327"',
+              'compileSdk = 37', 'targetSdk = 37', 'ndkVersion = "27.0.12077973"',
+              'version = "3.22.1"', 'create("arm64")', 'create("foss")', 'create("fast")'
+          ]
+          if any(x not in gradle for x in checks):
+              raise SystemExit("Unexpected package, version, SDK or flavor configuration")
+          if 'androidGradlePlugin = "9.0.0"' not in (root / "gradle/libs.versions.toml").read_text():
+              raise SystemExit("Unexpected AGP version")
+          credential_patterns = [
+              rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+              rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}",
+              rb"AKIA[A-Z0-9]{16}", rb"(?:sk-proj-|sk-ant-api03-)[A-Za-z0-9_-]{25,}",
+              rb"AIza[0-9A-Za-z_-]{35}"
+          ]
+          text_suffixes = {".kt",".kts",".java",".py",".xml",".yml",".yaml",".properties",".json",".js",".md",".txt",".sh"}
+          for entry in seen:
+              p = root / entry
+              if p.suffix.lower() in text_suffixes and any(re.search(pattern,p.read_bytes()) for pattern in credential_patterns):
+                  raise SystemExit("Potential credential pattern in source file: " + entry)
+          wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
+          if hashlib.sha256(wrapper.read_bytes()).hexdigest() != os.environ["GRADLE_WRAPPER_SHA256"]:
+              raise SystemExit("Official Gradle 9.3.1 wrapper JAR checksum mismatch")
+          properties = root / "gradle/wrapper/gradle-wrapper.properties"
+          values = properties.read_text()
+          distribution = r"distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+          if values.splitlines().count(distribution) != 1:
+              raise SystemExit("Unexpected Gradle distribution URL")
+          wanted = "distributionSha256Sum=" + os.environ["GRADLE_BIN_SHA256"]
+          existing = [s for s in values.splitlines() if s.startswith("distributionSha256Sum=")]
+          if existing and existing != [wanted]:
+              raise SystemExit("Unexpected Gradle distribution checksum")
+          if not existing:
+              # Build-only integrity hardening; original ZIP is retained unmodified.
+              properties.write_text(values.rstrip("\n") + "\n" + wanted + "\n")
+          # Confirm the exact JDK toolchain major stipulated by the source.
+          if "toolchainVersion=21" not in (root / "gradle/gradle-daemon-jvm.properties").read_text().splitlines():
+              raise SystemExit("Unexpected Java toolchain")
+          print("Validated SHA-256, archive paths, source-only policy, expected Gradle settings and official wrapper checksum.")
+
+      - name: Verify local-only and manual-update source guards
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          python tools/playit/check_local_preview.py
+          python tools/verify_playit_manual_updates.py
+
+      - name: Set up Java 21 (Temurin; source toolchain)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - name: Install exact SDK, build tools, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          sdkmanager --version
+          # Avoid SIGPIPE from yes when all licenses have already been accepted.
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager --install "platforms;android-${SDK_PLATFORM}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}"
+          test -f "${ANDROID_HOME}/platforms/android-${SDK_PLATFORM}/android.jar"
+          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}/apksigner"
+          test -x "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}/aapt2"
+          test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/ndk-build"
+          test -x "${ANDROID_HOME}/cmake/${CMAKE_VERSION}/bin/cmake"
+
+      - name: Generate isolated preview signer (not a production update key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          rm -f "$HOME/.android/debug.keystore"
+          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=Playit Isolated Preview,O=Playit,C=IN"
+          keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android > "$RUNNER_TEMP/preview-cert.der"
+          signer="$(sha256sum "$RUNNER_TEMP/preview-cert.der" | cut -d' ' -f1)"
+          printf 'EXPECTED_SIGNER_SHA256=%s\n' "$signer" >> "$GITHUB_ENV"
+
+      - name: Build local-only arm64 FOSS Fast preview
+        shell: bash
+        working-directory: source
+        env:
+          LASTFM_API_KEY: ""
+          LASTFM_SECRET: ""
+          LIBREFM_API_KEY: ""
+          LIBREFM_SECRET: ""
+          MODULE_STORE_KEY: ""
+          OFFICIAL_SIGNING_CERT_SHA256: ""
+          DISCORD_CLIENT_ID: ""
+          DROPBOX_APP_KEY: ""
+          ONEDRIVE_CLIENT_ID: ""
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --version
+          ./gradlew :app:assembleArm64FossFast --no-configuration-cache --no-build-cache --console=plain --warning-mode summary --max-workers=2
+          # Do not run upstream network/integration tests; this is a local-only build.
+          # Tests can be selected in a separate offline fixture-only run after review.
+
+      - name: Verify merged APK package, version, ABI, permissions and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find source/app/build/outputs/apk/arm64Foss/fast -type f -name '*.apk')
+          [[ "${#apks[@]}" -eq 1 ]] || { echo "Expected exactly one ARM64 FOSS Fast APK"; exit 1; }
+          mkdir -p artifacts
+          apk="artifacts/$APK_NAME"
+          cp "${apks[0]}" "$apk"
+          sdk="${ANDROID_HOME}/build-tools/${BUILD_TOOLS}"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > artifacts/apksigner.txt
+          "$sdk/aapt2" dump badging "$apk" > artifacts/apk-badging.txt
+          "$sdk/aapt2" dump permissions "$apk" > artifacts/apk-permissions.txt
+          "$sdk/zipalign" -c 4 "$apk" > artifacts/zipalign.txt
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          a = pathlib.Path("artifacts")
+          apk = a / os.environ["APK_NAME"]
+          sig = (a / "apksigner.txt").read_text()
+          signers = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", sig)
+          if [x.lower() for x in signers] != [os.environ["EXPECTED_SIGNER_SHA256"]]:
+              raise SystemExit("Unexpected APK signer; expected isolated preview certificate only")
+          badging = (a / "apk-badging.txt").read_text()
+          package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
+          expected = tuple(os.environ[x] for x in ("APP_ID", "VERSION_CODE", "VERSION_NAME"))
+          if package is None or package.groups() != expected:
+              raise SystemExit("APK package/version mismatch")
+          if not re.search(r"^application-label:'Playit(?: Preview)?'$", badging, re.M):
+              raise SystemExit("Incorrect Playit application label")
+          if "application-debuggable" in badging:
+              raise SystemExit("Expected non-debuggable Fast preview")
+          native = re.search(r"^native-code:\s*(.+)$", badging, re.M)
+          if not native or re.findall(r"'([^']+)'", native.group(1)) != ["arm64-v8a"]:
+              raise SystemExit("ARM64-only native-code report required")
+          perms = (a / "apk-permissions.txt").read_text()
+          forbidden = ("android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.INSTALL_PACKAGES",
+                       "android.permission.ACCESS_LOCAL_NETWORK", "android.permission.CHANGE_WIFI_MULTICAST_STATE")
+          if any(p in perms or p in badging for p in forbidden):
+              raise SystemExit("Merged APK requested Internet or installer permission; reject preview")
+          with zipfile.ZipFile(apk) as z:
+              abi = {p.split("/")[1] for p in z.namelist() if p.startswith("lib/") and p.endswith(".so")}
+              if abi != {"arm64-v8a"}:
+                  raise SystemExit("Native library paths do not match arm64-v8a")
+              if any(p.lower().endswith((".mp3", ".flac", ".m4a", ".opus", ".mp4", ".mochypck")) for p in z.namelist()):
+                  raise SystemExit("Unexpected bundled media or opaque pack in APK")
+          record = dict(package=expected[0],version_code=expected[1],version_name=expected[2],
+                        abi="arm64-v8a",signer_sha256=signers[0].lower(),apk_sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),
+                        source_sha256=os.environ["SOURCE_SHA256"], source_url=os.environ["SOURCE_URL"],
+                        network_and_installer_permissions=False, release_signer=False,
+                        preview_only=True,preview_tag="v10.5.0-android-preview")
+          (a / "validation.json").write_text(json.dumps(record,indent=2)+"\n")
+          print(json.dumps(record,indent=2))
+          PY
+
+      - name: Bundle complete corresponding source and reproducibility evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp Playit-Android-10.5.0-Preview-Source.zip artifacts/
+          cp source/LICENSE artifacts/LICENSE
+          cp source/gradle/wrapper/gradle-wrapper.properties artifacts/gradle-wrapper.properties
+          if [[ -f source/NOTICE ]]; then cp source/NOTICE artifacts/NOTICE; fi
+          cat > artifacts/BUILD-NOTES.txt <<'EOF'
+          Playit Android 10.5.0 isolated local-only arm64 preview (v10.5.0-android-preview).
+          This artifact is not a production release. It uses an ephemeral preview signing certificate;
+          reinstall/update continuity is not guaranteed. Never replace an existing installed app with it.
+          The archive is the complete corresponding GPL source used as input. The only CI source modification
+          is adding the official Gradle distributionSha256Sum when absent; the final properties file is included.
+          No credentials or production signing key are used. The build uses Temurin JDK 21,
+          Android API 37, AGP 9.0.0 (upstream pin; API 37 exceeds its documented max),
+          Gradle 9.3.1, SDK Build Tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1.
+          Build command:
+            ./gradlew :app:assembleArm64FossFast --no-configuration-cache --no-build-cache --console=plain --warning-mode summary --max-workers=2
+          APK is accepted only after signature, package, version, native arm64 ABI and merged permission checks.
+          No Internet or installer permission: local audio library only; cloud/sign-in/streaming/updating not available in this preview.
+          Device installation, playback, accessibility, and real-world performance still require manual tests.
+          EOF
+          (cd artifacts && sha256sum "$APK_NAME" Playit-Android-10.5.0-Preview-Source.zip > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+
+      - name: Upload validation artifacts only (no release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Playit-Android-10.5.0-arm64-local-preview-validation
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
