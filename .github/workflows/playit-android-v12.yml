@@ -3,7 +3,7 @@ on:
   push:
     branches: [playit-desktop-v12]
     paths:
-      - 'Playit-Android-1.2-Source.zip'
+      - 'Playit-Android-1.2-FOSS-Source.zip'
       - '.github/workflows/playit-android-v12.yml'
   workflow_dispatch:
 permissions:
@@ -26,9 +26,9 @@ jobs:
       - name: Retrieve reviewed Android source
         run: |
           set -euo pipefail
-          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-Source.zip' -o Playit-Android-1.2-Source.zip
-          echo 'ca01e9083b8b28c88f0c0306fe6c6399720c9dd0a2f575444a14448f420f9a58  Playit-Android-1.2-Source.zip' | sha256sum -c
-          unzip -q Playit-Android-1.2-Source.zip -d build-input
+          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-FOSS-Source.zip' -o Playit-Android-1.2-FOSS-Source.zip
+          echo '8af691399845b92fb7cfb972dfa870353c3bbed60aeaf04c018900e2ffde5382  Playit-Android-1.2-FOSS-Source.zip' | sha256sum -c
+          unzip -q Playit-Android-1.2-FOSS-Source.zip -d build-input
       - name: Install Android SDK packages and tooling
         run: |
           set -euo pipefail
@@ -76,9 +76,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-Source.zip' -o Playit-Android-1.2-Source.zip
-          echo 'ca01e9083b8b28c88f0c0306fe6c6399720c9dd0a2f575444a14448f420f9a58  Playit-Android-1.2-Source.zip' | sha256sum -c
-          unzip -p Playit-Android-1.2-Source.zip README-Android-Preview.md > README-Android-Preview.md
+          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-FOSS-Source.zip' -o Playit-Android-1.2-FOSS-Source.zip
+          echo '8af691399845b92fb7cfb972dfa870353c3bbed60aeaf04c018900e2ffde5382  Playit-Android-1.2-FOSS-Source.zip' | sha256sum -c
+          unzip -p Playit-Android-1.2-FOSS-Source.zip README-Android-Preview.md > README-Android-Preview.md
           cd release-out
           sha256sum -c Playit-Android-Preview-arm64.sha256
           grep -q "package: name='com.mochy.mochymusic.playitpreview'" AndroidPreviewBadging.txt
@@ -88,4 +88,4 @@ jobs:
             echo 'Preview tag already exists; refusing to replace it.'
             exit 1
           fi
-          gh release create v1.2.0-android-preview --repo "$GITHUB_REPOSITORY" --target playit-desktop-v12 --prerelease --title 'Playit Android 1.2 — Studio Preview' --notes-file README-Android-Preview.md release-out/Playit-Android-Preview-arm64.apk release-out/Playit-Android-Preview-arm64.sha256 release-out/AndroidPreviewBadging.txt release-out/AndroidPreviewSignature.txt Playit-Android-1.2-Source.zip
+          gh release create v1.2.0-android-preview --repo "$GITHUB_REPOSITORY" --target playit-desktop-v12 --prerelease --title 'Playit Android 1.2 — Studio Preview' --notes-file README-Android-Preview.md release-out/Playit-Android-Preview-arm64.apk release-out/Playit-Android-Preview-arm64.sha256 release-out/AndroidPreviewBadging.txt release-out/AndroidPreviewSignature.txt Playit-Android-1.2-FOSS-Source.zip
