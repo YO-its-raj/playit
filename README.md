@@ -1,5 +1,14 @@
 # Playit for Android
 
+## Playit public source and downloads
+
+- [Android source snapshot (GPL-3.0)](https://github.com/YO-its-raj/playit/releases/tag/android-source-2026-12-27) — all 481 changes, pinned Mochy Music base, checksums and reconstruction instructions. This snapshot is not a claim of binary reproducibility.
+- [Windows portable preview and its source (GPL-3.0)](https://github.com/YO-its-raj/playit/releases/tag/v1.1.0-desktop-preview) — Rust/Tauri app and optional self-hosted sync server.
+- [Android APK](https://github.com/YO-its-raj/playit/releases/latest).
+
+The Playit application source is distributed under GPL-3.0; its matching license is included in each source archive. The root Apache-2.0 notice pertains to Gradle tooling. Upstream attribution is retained. Only use media you have rights to play.
+
+
 Made by Rajdeep. Made with love in India.
 
 Playit builds on [Mochy Music by realidkroo](https://github.com/realidkroo/mochy-music). See [the Playit guide](MUSIC-STYLES.md) for this fork. Original project README and credits follow.
