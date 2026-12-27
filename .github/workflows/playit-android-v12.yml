@@ -1,0 +1,81 @@
+name: Playit Android 1.2 Studio Preview
+on:
+  push:
+    branches: [playit-desktop-v12]
+    paths:
+      - 'Playit-Android-1.2-Source.zip'
+      - '.github/workflows/playit-android-v12.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playit-android-v12
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Retrieve reviewed Android source
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-Source.zip' -o Playit-Android-1.2-Source.zip
+          echo 'ca01e9083b8b28c88f0c0306fe6c6399720c9dd0a2f575444a14448f420f9a58  Playit-Android-1.2-Source.zip' | sha256sum -c
+          unzip -q Playit-Android-1.2-Source.zip -d build-input
+      - name: Install Android SDK packages and tooling
+        run: |
+          set -euo pipefail
+          command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          sdkmanager --licenses < <(yes)
+          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Reconstruct exact isolated Playit source
+        run: |
+          python3 build-input/android/prepare_android.py build-input/Playit-Android-Source-Snapshot.zip preview-checkout --preview
+      - name: Compile and verify isolated APK
+        run: bash build-input/android/build_preview.sh preview-checkout release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Playit-Android-Preview-arm64
+          path: |
+            release-out/Playit-Android-Preview-arm64.apk
+            release-out/Playit-Android-Preview-arm64.sha256
+            release-out/AndroidPreviewBadging.txt
+            release-out/AndroidPreviewSignature.txt
+          if-no-files-found: error
+          retention-days: 30
+  publish-preview:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: github.ref == 'refs/heads/playit-desktop-v12'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Playit-Android-Preview-arm64
+          path: release-out
+      - name: Confirm verified isolated package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://raw.githubusercontent.com/YO-its-raj/playit/playit-desktop-v12/Playit-Android-1.2-Source.zip' -o Playit-Android-1.2-Source.zip
+          echo 'ca01e9083b8b28c88f0c0306fe6c6399720c9dd0a2f575444a14448f420f9a58  Playit-Android-1.2-Source.zip' | sha256sum -c
+          unzip -p Playit-Android-1.2-Source.zip README-Android-Preview.md > README-Android-Preview.md
+          cd release-out
+          sha256sum -c Playit-Android-Preview-arm64.sha256
+          grep -q "package: name='com.mochy.mochymusic.playitpreview'" AndroidPreviewBadging.txt
+          grep -q "application-label:'Playit Preview'" AndroidPreviewBadging.txt
+          cd ..
+          if gh release view v1.2.0-android-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Preview tag already exists; refusing to replace it.'
+            exit 1
+          fi
+          gh release create v1.2.0-android-preview --repo "$GITHUB_REPOSITORY" --target playit-desktop-v12 --prerelease --title 'Playit Android 1.2 — Studio Preview' --notes-file README-Android-Preview.md release-out/Playit-Android-Preview-arm64.apk release-out/Playit-Android-Preview-arm64.sha256 release-out/AndroidPreviewBadging.txt release-out/AndroidPreviewSignature.txt Playit-Android-1.2-Source.zip
