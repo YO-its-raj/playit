@@ -1,0 +1,108 @@
+name: Playit Desktop native Mochy x64 preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/playit-mochy-native-x64.yml
+      - Playit-Mochy-Native-Source.zip
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playit-mochy-native-x64
+  cancel-in-progress: false
+env:
+  SOURCE_SHA256: f6e4713a531ef1f411b7dfa15333cb995ade8cf58b81151f290ecc13357c0ca8
+  UPSTREAM_COMMIT: 99ac5620f19af259f9a724676141013357a0e2b5
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 8
+  CARGO_TERM_COLOR: always
+jobs:
+  win64:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Fetch immutable and verify source archive
+        shell: python
+        run: |
+          import urllib.request,hashlib,zipfile,pathlib,os,re,stat
+          sha=os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',sha)
+          url=f'https://raw.githubusercontent.com/YO-its-raj/playit/{sha}/Playit-Mochy-Native-Source.zip'
+          p=pathlib.Path('Playit-Mochy-Native-Source.zip')
+          with urllib.request.urlopen(url,timeout=180) as r:
+              assert r.geturl()==url
+              data=r.read(32*1024*1024+1)
+          assert len(data)<=32*1024*1024
+          assert hashlib.sha256(data).hexdigest()==os.environ['SOURCE_SHA256']
+          p.write_bytes(data)
+          with zipfile.ZipFile(p) as z:
+              entries=z.infolist()
+              assert len(entries)<10000 and sum(x.file_size for x in entries)<200*1024*1024
+              seen=set()
+              for i in entries:
+                  n=i.filename
+                  parts=n.split('/')
+                  assert all(x not in ('','.','..') and not x.endswith(('.', ' ')) and not any(c in x for c in '<>:"|?*\\') for x in parts)
+                  assert not stat.S_ISLNK(i.external_attr>>16)
+                  assert n.lower() not in seen
+                  seen.add(n.lower())
+                  assert pathlib.PurePosixPath(n).suffix.lower() not in ('.mp3','.wav','.ogg','.flac','.opus','.m4a','.aac','.mp4','.webm','.mov','.exe','.dll')
+              assert z.testzip() is None
+              z.extractall('source')
+          root=pathlib.Path('source')
+          for f in ('LICENSE','README.md','NOTICE-PLAYIT.md','native/Cargo.toml','native/Cargo.lock','native/src/backend.rs','core/Cargo.toml'):
+              assert (root/f).is_file()
+          s=(root/'native/src/backend.rs').read_text(encoding='utf-8')
+          assert 'let result = if song.source.as_deref() == Some("local") && local.get(&song_id).await.is_some()' in s
+          assert 'link.start(env!' not in s and 'crate::firewall::ensure(' not in s
+          print('Pinned GPL source validated.')
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source/native
+          key: playit-mochy-local-win-x64
+      - name: Compile native Windows x64 EXE
+        working-directory: source/native
+        shell: pwsh
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc --bin mochy-native
+      - name: Test local stream-buffer functions
+        working-directory: source/native
+        shell: pwsh
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc --lib audio::stream::tests -- --nocapture
+      - name: Verify PE x64, package portable and corresponding source
+        shell: python
+        run: |
+          import pathlib,zipfile,hashlib,shutil,struct,os,datetime
+          out=pathlib.Path('dist');out.mkdir()
+          built=pathlib.Path('source/native/target/x86_64-pc-windows-msvc/release/mochy-native.exe')
+          exe=out/'Playit-Desktop-x64.exe'
+          shutil.copy2(built,exe)
+          b=exe.read_bytes();assert b[:2]==b'MZ'
+          h=struct.unpack_from('<I',b,60)[0]
+          assert b[h:h+4]==b'PE\x00\x00' and struct.unpack_from('<H',b,h+4)[0]==0x8664 and struct.unpack_from('<H',b,h+24)[0]==0x20b
+          for f in ['LICENSE','README.md','NOTICE-PLAYIT.md']:
+              shutil.copy2(pathlib.Path('source')/f,out/f)
+          shutil.copy2('Playit-Mochy-Native-Source.zip',out/'Playit-Mochy-Native-Source.zip')
+          info=out/'BUILD-INFO.txt'
+          info.write_text(f'Playit Desktop native Mochy-derived Windows x64 preview\nUpstream: {os.environ["UPSTREAM_COMMIT"]}\nBuild commit: {os.environ["GITHUB_SHA"]}\nBuild + local stream tests passed on GitHub Windows. Actual GPU/audio hardware not tested. Local audio only. No automatic updates, no music bundled. Unsigned.\n',encoding='utf-8')
+          portable=out/'Playit-Desktop-Windows-x64.zip'
+          with zipfile.ZipFile(portable,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for f in (exe,out/'LICENSE',out/'NOTICE-PLAYIT.md',info):z.write(f,f.name)
+          with zipfile.ZipFile(portable) as z:
+              assert z.testzip() is None and z.read(exe.name)==b
+          sums=out/'SHA256SUMS.txt'
+          sums.write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(out.iterdir()) if p.is_file()),encoding='utf-8')
+          print('Verified Windows PE32+ x64 and portable ZIP.')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Playit-Desktop-Native-Mochy-x64-validated
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
