@@ -18,17 +18,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
     - name: Verify and extract reviewed patch
       shell: python
       run: |
-        import hashlib, pathlib, zipfile
+        import hashlib, pathlib, zipfile, os, urllib.request, re
         p=pathlib.Path("Playit-Final-Update-Patch.zip")
+        sha=os.environ["GITHUB_SHA"]
+        assert re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",sha)
+        url=f"https://raw.githubusercontent.com/YO-its-raj/playit/{sha}/Playit-Final-Update-Patch.zip"
+        with urllib.request.urlopen(url,timeout=120) as response:
+            assert response.geturl()==url
+            data=response.read(17289)
+        assert len(data)==17288
+        p.write_bytes(data)
         assert hashlib.sha256(p.read_bytes()).hexdigest()=="154222d6f215e0e692a8d56992a840799426cde3eaa4dfec5cb9a60ed96df792"
         with zipfile.ZipFile(p) as z:
             assert z.testzip() is None
@@ -171,9 +176,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
@@ -181,8 +183,16 @@ jobs:
     - name: Verify and extract reviewed patch
       shell: python
       run: |
-        import hashlib, pathlib, zipfile
+        import hashlib, pathlib, zipfile, os, urllib.request, re
         p=pathlib.Path("Playit-Final-Update-Patch.zip")
+        sha=os.environ["GITHUB_SHA"]
+        assert re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",sha)
+        url=f"https://raw.githubusercontent.com/YO-its-raj/playit/{sha}/Playit-Final-Update-Patch.zip"
+        with urllib.request.urlopen(url,timeout=120) as response:
+            assert response.geturl()==url
+            data=response.read(17289)
+        assert len(data)==17288
+        p.write_bytes(data)
         assert hashlib.sha256(p.read_bytes()).hexdigest()=="154222d6f215e0e692a8d56992a840799426cde3eaa4dfec5cb9a60ed96df792"
         with zipfile.ZipFile(p) as z:
             assert z.testzip() is None
