@@ -1,0 +1,557 @@
+name: Playit final update validation
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/playit-final-rollout.yml
+    - Playit-Final-Update-Patch.zip
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: playit-final-rollout
+  cancel-in-progress: false
+jobs:
+  win64:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify and extract reviewed patch
+      shell: python
+      run: |
+        import hashlib, pathlib, zipfile
+        p=pathlib.Path("Playit-Final-Update-Patch.zip")
+        assert hashlib.sha256(p.read_bytes()).hexdigest()=="154222d6f215e0e692a8d56992a840799426cde3eaa4dfec5cb9a60ed96df792"
+        with zipfile.ZipFile(p) as z:
+            assert z.testzip() is None
+            for path in ("playit-final/apply-android.py","playit-final/apply-desktop.py","playit-final/desktop-release-check.rs"):
+                f=pathlib.Path(path)
+                f.parent.mkdir(parents=True,exist_ok=True)
+                f.write_bytes(z.read(path))
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+    - name: Fetch immutable and verify source archive
+      shell: python
+      run: |
+        import urllib.request,hashlib,zipfile,pathlib,os,re,stat
+        sha=os.environ['GITHUB_SHA']
+        assert re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',sha)
+        url=f'https://raw.githubusercontent.com/YO-its-raj/playit/{sha}/Playit-Mochy-Library-Source.zip'
+        p=pathlib.Path('Playit-Mochy-Library-Source.zip')
+        with urllib.request.urlopen(url,timeout=180) as r:
+            assert r.geturl()==url
+            data=r.read(32*1024*1024+1)
+        assert len(data)<=32*1024*1024
+        assert hashlib.sha256(data).hexdigest()==os.environ['SOURCE_SHA256']
+        p.write_bytes(data)
+        with zipfile.ZipFile(p) as z:
+            entries=z.infolist()
+            assert len(entries)<10000 and sum(x.file_size for x in entries)<200*1024*1024
+            seen=set()
+            for i in entries:
+                n=i.filename
+                parts=n.split('/')
+                assert all(x not in ('','.','..') and not x.endswith(('.', ' ')) and not any(c in x for c in '<>:"|?*\\') for x in parts)
+                assert not stat.S_ISLNK(i.external_attr>>16)
+                assert n.lower() not in seen
+                seen.add(n.lower())
+                assert pathlib.PurePosixPath(n).suffix.lower() not in ('.mp3','.wav','.ogg','.flac','.opus','.m4a','.aac','.mp4','.webm','.mov','.exe','.dll')
+            assert z.testzip() is None
+            z.extractall('source')
+        root=pathlib.Path('source')
+        for f in ('LICENSE','README.md','NOTICE-PLAYIT.md','native/Cargo.toml','native/Cargo.lock','native/src/backend.rs','core/Cargo.toml'):
+            assert (root/f).is_file()
+        s=(root/'native/src/backend.rs').read_text(encoding='utf-8')
+        assert (root/'native/src/spotify_import.rs').is_file() and (root/'native/src/authorized_stream.rs').is_file()
+        assert 'direct.play(&song_id).await' in s and 'Request::AddDirectAudioLink' in s
+        direct=(root/'native/src/authorized_stream.rs').read_text(encoding='utf-8')
+        assert 'redirect::Policy::none()' in direct and '.https_only(true)' in direct and '.resolve(&host, address)' in direct
+        assert 'local.get(&song_id).await.is_some()' in s
+        assert 'Request::ConnectOnlineLibrary' in s and 'direct.connect_catalog(&value).await' in s
+        assert 'url.origin() != source.origin()' in direct and 'catalog_validates_metadata_origin_and_no_direct_service_urls' in direct
+        assert 'if direct_next { return; }' in (root/'native/src/shell/playback.rs').read_text(encoding='utf-8')
+        assert 'link.start(env!' not in s and 'crate::firewall::ensure(' not in s
+        print('Pinned GPL source validated.')
+    - name: Apply tested Playit update checker
+      shell: python
+      run: |
+        import subprocess,sys,pathlib,zipfile
+        subprocess.run([sys.executable,'playit-final/apply-desktop.py','source'],check=True)
+        root=pathlib.Path('source')
+        with zipfile.ZipFile('Playit-Desktop-1.1.1-Source.zip','w',zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(root.rglob('*')):
+                if f.is_file(): z.write(f,f.relative_to(root).as_posix())
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: source/native
+        key: playit-mochy-online-win-x64
+    - name: Compile native Windows x64 EXE
+      working-directory: source/native
+      shell: pwsh
+      run: cargo build --locked --release --target x86_64-pc-windows-msvc --bin mochy-native
+    - name: Test local stream-buffer, authorized URLs, library catalog and playlist import
+      working-directory: source/native
+      shell: pwsh
+      run: |
+        cargo test --locked --release --target x86_64-pc-windows-msvc --lib audio::stream::tests -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cargo test --locked --release --target x86_64-pc-windows-msvc --lib authorized_stream::tests -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cargo test --locked --release --target x86_64-pc-windows-msvc --lib spotify_import::tests -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cargo test --locked --release --target x86_64-pc-windows-msvc --lib playit_release_check::tests -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Verify PE x64, package portable and corresponding source
+      shell: python
+      run: |
+        import pathlib,zipfile,hashlib,shutil,struct,os,datetime
+        out=pathlib.Path('dist');out.mkdir()
+        built=pathlib.Path('source/native/target/x86_64-pc-windows-msvc/release/mochy-native.exe')
+        exe=out/'Playit-Desktop-x64.exe'
+        shutil.copy2(built,exe)
+        b=exe.read_bytes();assert b[:2]==b'MZ'
+        h=struct.unpack_from('<I',b,60)[0]
+        assert b[h:h+4]==b'PE\x00\x00' and struct.unpack_from('<H',b,h+4)[0]==0x8664 and struct.unpack_from('<H',b,h+24)[0]==0x20b
+        for f in ['LICENSE','README.md','NOTICE-PLAYIT.md']:
+            shutil.copy2(pathlib.Path('source')/f,out/f)
+        shutil.copy2('Playit-Desktop-1.1.1-Source.zip',out/'Playit-Desktop-1.1.1-Source.zip')
+        info=out/'BUILD-INFO.txt'
+        info.write_text(f'Playit Desktop Mochy-derived Windows x64\nUpstream: {os.environ["UPSTREAM_COMMIT"]}\nBuild commit: {os.environ["GITHUB_SHA"]}\nBuild + stream/playlist/library tests passed on GitHub Windows. Actual GPU/audio hardware not tested. Authorized HTTPS library manifest and direct audio URLs only, no commercial catalog. Checks official GitHub stable releases and opens the verified project release page upon user action; no unattended installation. No music bundled. Unsigned.\n',encoding='utf-8')
+        portable=out/'Playit-Desktop-Windows-x64.zip'
+        with zipfile.ZipFile(portable,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+            for f in (exe,out/'LICENSE',out/'NOTICE-PLAYIT.md',info):z.write(f,f.name)
+        with zipfile.ZipFile(portable) as z:
+            assert z.testzip() is None and z.read(exe.name)==b
+        sums=out/'SHA256SUMS.txt'
+        sums.write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(out.iterdir()) if p.is_file()),encoding='utf-8')
+        print('Verified Windows PE32+ x64 and portable ZIP.')
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Playit-Desktop-1.1.1-validated
+        path: dist/
+        if-no-files-found: error
+        retention-days: 14
+    env:
+      SOURCE_SHA256: 883f43c832b87304d31a75d1cc2019f473b58ebc2653cce4a03f99bd36b4c50e
+      UPSTREAM_COMMIT: 99ac5620f19af259f9a724676141013357a0e2b5
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 8
+      CARGO_TERM_COLOR: always
+  publish:
+    needs: win64
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: Playit-Desktop-1.1.1-validated
+        path: dist
+    - name: Verify assets and create normal desktop release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        cd dist
+        sha256sum -c SHA256SUMS.txt
+        gh release create desktop-v1.1.1 ./* --target "$GITHUB_SHA" --latest=false --title "Playit Desktop 1.1.1" --notes "Adds an opt-in GitHub Releases check with Windows x64 stable-version filtering, no prereleases or Android builds, and user-controlled release-page handoff. Existing native interface and authorized audio library playback retained. Windows CI tests passed; hardware playback is not verified. Unsigned EXE, portable ZIP, SHA256 checksums and corresponding GPL source included. No automatic installation."
+  android-arm64-preview:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify and extract reviewed patch
+      shell: python
+      run: |
+        import hashlib, pathlib, zipfile
+        p=pathlib.Path("Playit-Final-Update-Patch.zip")
+        assert hashlib.sha256(p.read_bytes()).hexdigest()=="154222d6f215e0e692a8d56992a840799426cde3eaa4dfec5cb9a60ed96df792"
+        with zipfile.ZipFile(p) as z:
+            assert z.testzip() is None
+            for path in ("playit-final/apply-android.py","playit-final/apply-desktop.py","playit-final/desktop-release-check.rs"):
+                f=pathlib.Path(path)
+                f.parent.mkdir(parents=True,exist_ok=True)
+                f.write_bytes(z.read(path))
+    - name: Retrieve and validate exact source archive before any code runs
+      shell: python
+      run: |
+        import hashlib, io, os, pathlib, re, stat, urllib.parse, urllib.request, wave, zipfile
+
+        source_url = os.environ["SOURCE_URL"]
+        expected_url = "https://github.com/YO-its-raj/playit/releases/download/v10.5.0-android-preview/Playit-Android-10.5.0-Preview-Source.zip"
+        if source_url != expected_url:
+            raise SystemExit("Unexpected source release asset URL")
+        source_sha = os.environ["SOURCE_SHA256"]
+        if source_sha != "f097593c17273fb3168d98902664d1f7ce4cfb1a1f3946ebe07aa46463ceb9d4":
+            raise SystemExit("Unexpected immutable source digest")
+
+        archive = pathlib.Path("Playit-Android-10.5.0-Preview-Source.zip")
+        expected_size = 54192534
+        limit = expected_size
+        digest = hashlib.sha256()
+        total = 0
+        allowed_redirect_hosts = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+
+        def allowed_asset_url(value):
+            try:
+                p = urllib.parse.urlsplit(value)
+                return (p.scheme == "https" and p.hostname in allowed_redirect_hosts
+                        and p.port in (None,443) and p.username is None and p.password is None
+                        and bool(p.path) and not p.fragment)
+            except (ValueError, TypeError):
+                return False
+
+        class AssetRedirect(urllib.request.HTTPRedirectHandler):
+            max_redirections = 3
+            max_repeats = 1
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if not allowed_asset_url(newurl):
+                    raise ValueError("Unexpected source release asset redirect")
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        opener = urllib.request.build_opener(AssetRedirect())
+        # GitHub may move release assets behind expiring signed URLs. The digest
+        # and exact length pin the bytes, independent of mutable release tags.
+        # Do not log the expiring signed URL or query.
+        with opener.open(source_url, timeout=180) as response, archive.open("xb") as out:
+            if response.geturl() != source_url and not allowed_asset_url(response.geturl()):
+                raise SystemExit("Unexpected source asset download origin")
+            while chunk := response.read(1024 * 1024):
+                total += len(chunk)
+                if total > limit:
+                    raise SystemExit("Source asset exceeded pinned size")
+                digest.update(chunk)
+                out.write(chunk)
+        if total != expected_size or digest.hexdigest() != source_sha:
+            raise SystemExit("Source asset size or SHA-256 mismatch")
+
+        root = pathlib.Path("source")
+        root.mkdir(exist_ok=False)
+        blocked_suffixes = {
+            ".apk", ".aab", ".dex", ".so", ".aar", ".jks", ".key", ".pem", ".p12",
+            ".pfx", ".pkcs12", ".keystore", ".mp3", ".flac", ".ogg", ".opus",
+            ".aac", ".m4a", ".m4p", ".mp4", ".webm", ".mkv", ".avi", ".mov", ".mochypck"
+        }
+        blocked_names = {"local.properties", ".env", "google-services.json", "secrets.properties", "keystore.properties"}
+        allowed_wav = {
+            "app/src/main/res/raw/wrapped_theme.wav",
+            "app/src/main/res/raw/gacha_win.wav",
+            "app/src/main/res/raw/gacha_tick.wav",
+        }
+        required = {
+            "LICENSE", "NOTICE", "PLAYIT-LOCAL-PREVIEW.md", "PLAYIT-ANDROID-UPDATES.md",
+            "tools/playit/check_local_preview.py", "tools/verify_playit_manual_updates.py",
+            "gradlew", "settings.gradle.kts", "build.gradle.kts",
+            "app/build.gradle.kts", "app/src/main/AndroidManifest.xml",
+            "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar",
+            "gradle/libs.versions.toml", "gradle/gradle-daemon-jvm.properties"
+        }
+        seen = set()
+        seen_casefold = set()
+        with zipfile.ZipFile(archive) as z:
+            entries = z.infolist()
+            if len(entries) > 35000 or sum(e.file_size for e in entries) > 350 * 1024 * 1024:
+                raise SystemExit("Source ZIP exceeds entry or expanded-size limit")
+            for e in entries:
+                name = e.filename.rstrip("/")
+                parts = name.split("/")
+                if not name or "\\" in name or ":" in name or any(not p or p in {".", ".."} for p in parts):
+                    raise SystemExit("Unsafe ZIP path")
+                if any(ord(c) < 32 for c in name):
+                    raise SystemExit("Unsafe path control character")
+                if name.casefold() in seen_casefold:
+                    raise SystemExit("Duplicate ZIP entry")
+                seen_casefold.add(name.casefold())
+                mode = e.external_attr >> 16
+                if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise SystemExit("Symlinks and other non-regular files are forbidden")
+                if ".git" in parts or ".gradle" in parts or "build" in parts or "node_modules" in parts:
+                    # The source contains package names called build only if explicitly reviewed.
+                    raise SystemExit("Generated output/repository metadata not allowed in the source ZIP")
+                path = pathlib.PurePosixPath(name)
+                if path.name.casefold() in blocked_names or path.suffix.casefold() in blocked_suffixes:
+                    raise SystemExit("Private material, media, or opaque compiled binary in source archive: " + name)
+                if path.suffix.casefold() == ".jar" and name != "gradle/wrapper/gradle-wrapper.jar":
+                    raise SystemExit("Unexpected binary JAR")
+                if e.is_dir():
+                    (root / name).mkdir(parents=True, exist_ok=True)
+                    continue
+                if path.suffix.casefold() == ".wav":
+                    if name not in allowed_wav:
+                        raise SystemExit("Unexpected WAV; preview may bundle only the documented silent UI fixtures")
+                    with wave.open(io.BytesIO(z.read(e)), "rb") as wav:
+                        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) != (1, 2, 22050, 2205):
+                            raise SystemExit("Silent UI fixture format mismatch")
+                        if any(wav.readframes(wav.getnframes())):
+                            raise SystemExit("Unexpected non-silent audio fixture")
+                dst = root / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(e) as src, dst.open("xb") as out:
+                    while chunk := src.read(1024 * 1024):
+                        out.write(chunk)
+                seen.add(name)
+        if not required.issubset(seen):
+            raise SystemExit("Incomplete corresponding source: missing " + repr(sorted(required - seen)))
+        if not any(x.startswith("modules/") for x in seen) or not any(x.startswith("providers/") for x in seen):
+            raise SystemExit("Expected all modules and providers of this full source version")
+        if "GNU GENERAL PUBLIC LICENSE" not in (root / "LICENSE").read_text():
+            raise SystemExit("Preserve original full GPL license")
+        gradle = (root / "app/build.gradle.kts").read_text()
+        checks = [
+            'applicationId = "com.mochy.mochymusic"',
+            'applicationIdSuffix = ".playitpreview"',
+            'versionCode = 87', 'versionName = "10.5.0 build#1327"',
+            'compileSdk = 37', 'targetSdk = 37', 'ndkVersion = "27.0.12077973"',
+            'version = "3.22.1"', 'create("arm64")', 'create("foss")', 'create("fast")'
+        ]
+        if any(x not in gradle for x in checks):
+            raise SystemExit("Unexpected package, version, SDK or flavor configuration")
+        if 'androidGradlePlugin = "9.1.1"' not in (root / "gradle/libs.versions.toml").read_text():
+            raise SystemExit("Unexpected AGP version")
+        credential_patterns = [
+            rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+            rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}",
+            rb"AKIA[A-Z0-9]{16}", rb"(?:sk-proj-|sk-ant-api03-)[A-Za-z0-9_-]{25,}",
+            rb"AIza[0-9A-Za-z_-]{35}"
+        ]
+        text_suffixes = {".kt",".kts",".java",".py",".xml",".yml",".yaml",".properties",".json",".js",".md",".txt",".sh"}
+        for entry in seen:
+            p = root / entry
+            if p.suffix.lower() in text_suffixes and any(re.search(pattern,p.read_bytes()) for pattern in credential_patterns):
+                raise SystemExit("Potential credential pattern in source file: " + entry)
+        wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
+        if hashlib.sha256(wrapper.read_bytes()).hexdigest() != os.environ["GRADLE_WRAPPER_SHA256"]:
+            raise SystemExit("Official Gradle 9.3.1 wrapper JAR checksum mismatch")
+        properties = root / "gradle/wrapper/gradle-wrapper.properties"
+        values = properties.read_text()
+        distribution = r"distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+        if values.splitlines().count(distribution) != 1:
+            raise SystemExit("Unexpected Gradle distribution URL")
+        wanted = "distributionSha256Sum=" + os.environ["GRADLE_BIN_SHA256"]
+        existing = [s for s in values.splitlines() if s.startswith("distributionSha256Sum=")]
+        if existing and existing != [wanted]:
+            raise SystemExit("Unexpected Gradle distribution checksum")
+        if not existing:
+            # Build-only integrity hardening; original ZIP is retained unmodified.
+            properties.write_text(values.rstrip("\n") + "\n" + wanted + "\n")
+        # Confirm the exact JDK toolchain major stipulated by the source.
+        if "toolchainVersion=21" not in (root / "gradle/gradle-daemon-jvm.properties").read_text().splitlines():
+            raise SystemExit("Unexpected Java toolchain")
+        print("Validated SHA-256, archive paths, source-only policy, expected Gradle settings and official wrapper checksum.")
+    - name: Apply reviewed Android backport
+      shell: bash
+      run: |
+        python playit-final/apply-android.py source
+        python - <<'PY'
+        import pathlib,zipfile
+        root=pathlib.Path("source")
+        with zipfile.ZipFile("Playit-Android-10.5.1-Candidate-Source.zip","w",zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(root.rglob("*")):
+                if p.is_file(): z.write(p,p.relative_to(root).as_posix())
+        PY
+    - name: Verify local-only and manual-update source guards
+      shell: bash
+      working-directory: source
+      run: |
+        set -euo pipefail
+        python tools/playit/check_local_preview.py
+        python tools/verify_playit_manual_updates.py
+    - name: Set up Java 21 (Temurin; source toolchain)
+      uses: actions/setup-java@v5
+      with:
+        java-version: '21'
+        distribution: temurin
+    - name: Install exact SDK, build tools, NDK and CMake
+      shell: bash
+      run: |
+        set -euo pipefail
+        java -version
+
+        # Use the hash-pinned Linux archive from the official Android Studio download page.
+        sdk_root="$RUNNER_TEMP/playit-android-sdk"
+        work="$(mktemp -d "$RUNNER_TEMP/playit-sdk.XXXXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+        archive=commandlinetools-linux-15859902_latest.zip
+        digest=4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+          --retry 3 --connect-timeout 20 --max-time 300 \
+          --output "$work/$archive" "https://dl.google.com/android/repository/$archive"
+        printf '%s  %s\n' "$digest" "$work/$archive" | sha256sum -c -
+        unzip -q "$work/$archive" -d "$work"
+        mkdir -p "$sdk_root/cmdline-tools"
+        mv "$work/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+        sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+        test -x "$sdkmanager"
+        export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+        "$sdkmanager" --sdk_root="$sdk_root" --version
+
+        # API 37's published stable package uses Major.Minor naming.
+        platform="platforms;android-${SDK_PLATFORM}.0"
+        packages=("$platform" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}")
+        "$sdkmanager" --sdk_root="$sdk_root" --list --channel=0 > "$work/sdk-packages.txt"
+        for package in "${packages[@]}"; do
+          if ! awk -F '|' -v want="$package" '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); if ($1 == want) found=1} END {exit !found}' "$work/sdk-packages.txt"; then
+            echo "::error::Google's stable Android SDK inventory does not list $package"
+            exit 1
+          fi
+        done
+
+        # Avoid SIGPIPE from yes without discarding sdkmanager's own failure.
+        "$sdkmanager" --sdk_root="$sdk_root" --licenses < <(yes) >/dev/null
+        "$sdkmanager" --sdk_root="$sdk_root" --install --channel=0 "${packages[@]}"
+        test -f "$sdk_root/platforms/android-${SDK_PLATFORM}.0/android.jar"
+        test -x "$sdk_root/build-tools/${BUILD_TOOLS}/apksigner"
+        test -x "$sdk_root/build-tools/${BUILD_TOOLS}/aapt2"
+        test -x "$sdk_root/build-tools/${BUILD_TOOLS}/zipalign"
+        test -x "$sdk_root/ndk/${NDK_VERSION}/ndk-build"
+        test -x "$sdk_root/cmake/${CMAKE_VERSION}/bin/cmake"
+        printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
+        printf '%s\n' "$sdk_root/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+    - name: Generate isolated preview signer (not a production update key)
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/.android"
+        rm -f "$HOME/.android/debug.keystore"
+        keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android \
+          -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 \
+          -dname "CN=Playit Isolated Preview,O=Playit,C=IN"
+        keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android > "$RUNNER_TEMP/preview-cert.der"
+        signer="$(sha256sum "$RUNNER_TEMP/preview-cert.der" | cut -d' ' -f1)"
+        printf 'EXPECTED_SIGNER_SHA256=%s\n' "$signer" >> "$GITHUB_ENV"
+    - name: Build local-only arm64 FOSS Fast preview
+      shell: bash
+      working-directory: source
+      env:
+        LASTFM_API_KEY: ''
+        LASTFM_SECRET: ''
+        LIBREFM_API_KEY: ''
+        LIBREFM_SECRET: ''
+        MODULE_STORE_KEY: ''
+        OFFICIAL_SIGNING_CERT_SHA256: ''
+        DISCORD_CLIENT_ID: ''
+        DROPBOX_APP_KEY: ''
+        ONEDRIVE_CLIENT_ID: ''
+      run: |
+        set -euo pipefail
+        chmod +x gradlew
+        ./gradlew --version
+        ./gradlew :app:assembleArm64FossFast --no-configuration-cache --no-build-cache --console=plain --warning-mode summary --max-workers=2
+        # Do not run upstream network/integration tests; this is a local-only build.
+        # Tests can be selected in a separate offline fixture-only run after review.
+    - name: Verify merged APK package, version, ABI, permissions and signature
+      shell: bash
+      run: |
+        set -euo pipefail
+        mapfile -t apks < <(find source/app/build/outputs/apk/arm64Foss/fast -type f -name '*.apk')
+        [[ "${#apks[@]}" -eq 1 ]] || { echo "Expected exactly one ARM64 FOSS Fast APK"; exit 1; }
+        mkdir -p artifacts
+        apk="artifacts/$APK_NAME"
+        cp "${apks[0]}" "$apk"
+        sdk="${ANDROID_HOME}/build-tools/${BUILD_TOOLS}"
+        "$sdk/apksigner" verify --verbose --print-certs "$apk" > artifacts/apksigner.txt
+        "$sdk/aapt2" dump badging "$apk" > artifacts/apk-badging.txt
+        "$sdk/aapt2" dump permissions "$apk" > artifacts/apk-permissions.txt
+        "$sdk/zipalign" -c 4 "$apk" > artifacts/zipalign.txt
+        python - <<'PY'
+        import hashlib, json, os, pathlib, re, zipfile
+        a = pathlib.Path("artifacts")
+        apk = a / os.environ["APK_NAME"]
+        sig = (a / "apksigner.txt").read_text()
+        signers = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", sig)
+        if [x.lower() for x in signers] != [os.environ["EXPECTED_SIGNER_SHA256"]]:
+            raise SystemExit("Unexpected APK signer; expected isolated preview certificate only")
+        badging = (a / "apk-badging.txt").read_text()
+        package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
+        expected = tuple(os.environ[x] for x in ("APP_ID", "VERSION_CODE", "VERSION_NAME"))
+        if package is None or package.groups() != expected:
+            raise SystemExit("APK package/version mismatch")
+        if not re.search(r"^application-label:'Playit(?: Preview)?'$", badging, re.M):
+            raise SystemExit("Incorrect Playit application label")
+        if "application-debuggable" in badging:
+            raise SystemExit("Expected non-debuggable Fast preview")
+        native = re.search(r"^native-code:\s*(.+)$", badging, re.M)
+        if not native or re.findall(r"'([^']+)'", native.group(1)) != ["arm64-v8a"]:
+            raise SystemExit("ARM64-only native-code report required")
+        perms = (a / "apk-permissions.txt").read_text()
+        forbidden = ("android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.INSTALL_PACKAGES",
+                     "android.permission.ACCESS_LOCAL_NETWORK", "android.permission.CHANGE_WIFI_MULTICAST_STATE")
+        if any(p in perms or p in badging for p in forbidden):
+            raise SystemExit("Merged APK requested Internet or installer permission; reject preview")
+        with zipfile.ZipFile(apk) as z:
+            abi = {p.split("/")[1] for p in z.namelist() if p.startswith("lib/") and p.endswith(".so")}
+            if abi != {"arm64-v8a"}:
+                raise SystemExit("Native library paths do not match arm64-v8a")
+            if any(p.lower().endswith((".mp3", ".flac", ".m4a", ".opus", ".mp4", ".mochypck")) for p in z.namelist()):
+                raise SystemExit("Unexpected bundled media or opaque pack in APK")
+        record = dict(package=expected[0],version_code=expected[1],version_name=expected[2],
+                      abi="arm64-v8a",signer_sha256=signers[0].lower(),apk_sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),
+                      base_source_sha256=os.environ["SOURCE_SHA256"], base_source_url=os.environ["SOURCE_URL"], source_sha256=hashlib.sha256(pathlib.Path("Playit-Android-10.5.1-Candidate-Source.zip").read_bytes()).hexdigest(),
+                      network_and_installer_permissions=False, release_signer=False,
+                      preview_only=True,candidate_only=True)
+        (a / "validation.json").write_text(json.dumps(record,indent=2)+"\n")
+        print(json.dumps(record,indent=2))
+        PY
+    - name: Bundle complete corresponding source and reproducibility evidence
+      shell: bash
+      run: |
+        set -euo pipefail
+        cp Playit-Android-10.5.1-Candidate-Source.zip artifacts/
+        cp source/LICENSE artifacts/LICENSE
+        cp source/gradle/wrapper/gradle-wrapper.properties artifacts/gradle-wrapper.properties
+        if [[ -f source/NOTICE ]]; then cp source/NOTICE artifacts/NOTICE; fi
+        cat > artifacts/BUILD-NOTES.txt <<'EOF'
+        Playit Android 10.5.1 isolated local-only candidate; selected Mochy 10.6.7 UI fixes.
+        This artifact is not a production release. It uses an ephemeral preview signing certificate;
+        reinstall/update continuity is not guaranteed. Never replace an existing installed app with it.
+        The archive is the complete patched GPL build input, including official Gradle checksum.
+        No credentials or production signing key are used. The build uses Temurin JDK 21,
+        Android API 37, AGP 9.1.1 (supports stable API 37.0),
+        Gradle 9.3.1, SDK Build Tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1.
+        Build command:
+          ./gradlew :app:assembleArm64FossFast --no-configuration-cache --no-build-cache --console=plain --warning-mode summary --max-workers=2
+        APK is accepted only after signature, package, version, native arm64 ABI and merged permission checks.
+        No Internet or installer permission: local audio library only; cloud/sign-in/streaming/updating not available in this preview.
+        Device installation, playback, accessibility, and real-world performance still require manual tests.
+        EOF
+        (cd artifacts && sha256sum "$APK_NAME" Playit-Android-10.5.1-Candidate-Source.zip > SHA256SUMS)
+        cat artifacts/SHA256SUMS
+    - name: Upload validation artifacts only (no release)
+      uses: actions/upload-artifact@v4
+      with:
+        name: Playit-Android-10.5.1-candidate-validation
+        path: artifacts/
+        if-no-files-found: error
+        retention-days: 14
+    env:
+      SOURCE_URL: https://github.com/YO-its-raj/playit/releases/download/v10.5.0-android-preview/Playit-Android-10.5.0-Preview-Source.zip
+      SOURCE_SHA256: f097593c17273fb3168d98902664d1f7ce4cfb1a1f3946ebe07aa46463ceb9d4
+      GRADLE_VERSION: 9.3.1
+      GRADLE_BIN_SHA256: b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06
+      GRADLE_WRAPPER_SHA256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13
+      SDK_PLATFORM: '37'
+      BUILD_TOOLS: 36.0.0
+      NDK_VERSION: 27.0.12077973
+      CMAKE_VERSION: 3.22.1
+      APP_ID: com.mochy.mochymusic.playitpreview
+      VERSION_CODE: '88'
+      VERSION_NAME: 10.5.1 build#1328
+      APK_NAME: Playit-Android-Candidate-arm64.apk
