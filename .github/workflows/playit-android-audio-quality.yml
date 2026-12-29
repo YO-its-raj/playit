@@ -1,0 +1,383 @@
+name: Playit Android audio quality
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/playit-android-audio-quality.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playit-android-audio-quality
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - name: Check out the exact Mochy Music revision used by Playit
+        uses: actions/checkout@v4
+        with:
+          repository: realidkroo/Mochy-Music
+          ref: 2961b853b937c99aef86232406f4e6ec9fb68255
+          persist-credentials: false
+          path: engine
+
+      - name: Reconstruct the published Playit Android source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C engine rev-parse HEAD)" = 2961b853b937c99aef86232406f4e6ec9fb68255
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 -o playit.zip \
+            https://github.com/YO-its-raj/playit/releases/download/android-source-2026-12-27/Playit-Android-Source-2026-12-27.zip
+          echo "4c159fac994046fcc81cf79a4bfe4e47ecda30de5efe304747cfac38a395b43d  playit.zip" | sha256sum -c -
+          echo "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13  engine/gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path("engine").resolve()
+          with ZipFile("playit.zip") as src:
+              for name in src.namelist():
+                  if not name.startswith("overlay/") or name.endswith("/"):
+                      continue
+                  target = (root / name.removeprefix("overlay/")).resolve()
+                  if root not in target.parents or ".git" in target.parts:
+                      raise ValueError(name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(src.read(name))
+          PY
+
+      - name: Upgrade Auto quality and make fallback caches retry on replay
+        working-directory: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          for name in (
+              "app/src/main/kotlin/com/mochyy/mochymusic/playback/MusicService.kt",
+              "app/src/main/kotlin/com/mochyy/mochymusic/playback/StreamCacheQuality.kt",
+              "app/src/main/res/values/audiolab_quality_strings.xml",
+              "app/src/test/kotlin/com/mochyy/mochymusic/playback/StreamCacheQualityTest.kt",
+          ):
+              p = pathlib.Path(name)
+              p.write_bytes(p.read_bytes().replace(b"\r\n",b"\n"))
+          PY
+          git apply --whitespace=nowarn - <<'PLAYIT_DIFF'
+          diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/playback/MusicService.kt b/app/src/main/kotlin/com/mochyy/mochymusic/playback/MusicService.kt
+          index af67c7f..a35a9d2 100644
+          --- a/app/src/main/kotlin/com/mochyy/mochymusic/playback/MusicService.kt
+          +++ b/app/src/main/kotlin/com/mochyy/mochymusic/playback/MusicService.kt
+          @@ -460,12 +460,13 @@ class MusicService :
+           
+               private lateinit var audioQuality: com.mochyy.mochymusic.constants.AudioQuality
+           
+          -    // respects Data Saver first, then the app graph's quality node, falling back to AUTO if unplugged
+          +    // Resolve Auto before the backend can silently substitute a lower mobile tier.
+               private val streamQuality: com.mochyy.mochymusic.constants.AudioQuality
+          -        get() = when {
+          -            com.mochyy.mochymusic.utils.DataSaver.isActive(this) -> com.mochyy.mochymusic.constants.AudioQuality.LOW
+          -            com.mochyy.mochymusic.modules.graph.AppRoutes.usesQuality(com.mochyy.mochymusic.modules.graph.Slot.Stream, com.mochyy.mochymusic.modules.SourceModules.YouTubeId) -> audioQuality
+          -            else -> com.mochyy.mochymusic.constants.AudioQuality.AUTO
+          +        get() {
+          +            val selected = if (com.mochyy.mochymusic.modules.graph.AppRoutes.usesQuality(
+          +                    com.mochyy.mochymusic.modules.graph.Slot.Stream, com.mochyy.mochymusic.modules.SourceModules.YouTubeId
+          +                )) audioQuality else com.mochyy.mochymusic.constants.AudioQuality.AUTO
+          +            return StreamCacheQuality.effectiveTier(selected, com.mochyy.mochymusic.utils.DataSaver.isActive(this))
+                   }
+               private lateinit var ipVersion: IpVersion
+           
+          @@ -927,7 +928,7 @@ class MusicService :
+               private var retryCount = 0
+               private var silenceSkipJob: Job? = null
+           
+          -    private data class CachedSongUrl(val url: String, val expiresAtMs: Long, val tierKey: String)
+          +    private data class CachedSongUrl(val url: String, val expiresAtMs: Long, val tierKey: String, val reusable: Boolean)
+           
+               private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, CachedSongUrl>()
+           
+          @@ -4673,10 +4674,8 @@ class MusicService :
+                           return@Factory dataSpec
+                       }
+           
+          -            val metered = connectivityManager.isActiveNetworkMetered
+          -            val dataSaverOn = com.mochyy.mochymusic.utils.DataSaver.isActive(this)
+          -            val effectiveTier = StreamCacheQuality.effectiveTier(streamQuality, metered, dataSaverOn)
+          -            val tierKey = StreamCacheQuality.urlTierKey(streamQuality, metered, dataSaverOn)
+          +            val effectiveTier = streamQuality
+          +            val tierKey = effectiveTier.name
+           
+                       if (!shouldBypassCache) {
+                           if (holdsWhole(downloadCache, mediaId, dataSpec)) {
+          @@ -4695,13 +4694,17 @@ class MusicService :
+                               Timber.tag("MusicService").i(
+                                   "Dropping lower-quality cached stream for $mediaId (itag=${cachedFormat?.itag}, br=${cachedFormat?.bitrate}) for tier $effectiveTier",
+                               )
+          +                    songUrlCache.remove(mediaId)
+                               runCatching { playerCache.removeResource(mediaId) }
+                           }
+           
+                           // offline mode doesn't fetch what isn't on the device, onplayererror moves on to the next song that is
+                           if (com.mochyy.mochymusic.utils.OfflineMode.isOn) throw com.mochyy.mochymusic.backend.OfflineModeException()
+           
+          -                songUrlCache[mediaId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() && it.tierKey == tierKey }?.let { cached ->
+          +                songUrlCache[mediaId]?.takeIf {
+          +                    it.expiresAtMs > System.currentTimeMillis() && it.tierKey == tierKey &&
+          +                        (it.reusable || dataSpec.position > 0L)
+          +                }?.let { cached ->
+                               scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
+                               return@Factory dataSpec
+                                   .withUri(cached.url.toUri())
+          @@ -4713,9 +4716,9 @@ class MusicService :
+           
+                       if (com.mochyy.mochymusic.utils.OfflineMode.isOn) throw java.io.IOException("Offline mode is enabled")
+           
+          -            Timber.tag("MusicService").i("FETCHING STREAM: $mediaId | quality=$streamQuality")
+          +            Timber.tag("MusicService").i("FETCHING STREAM: $mediaId | quality=$tierKey")
+                       val playbackData = runBlocking(Dispatchers.IO) {
+          -                resolveAudioStreamWithStudio(mediaId)
+          +                resolveAudioStreamWithStudio(mediaId, tierKey)
+                       }.getOrElse { throwable ->
+                           when (throwable) {
+                               is PlaybackException -> throw throwable
+          @@ -4789,6 +4792,9 @@ class MusicService :
+                                   url = streamUrl,
+                                   expiresAtMs = System.currentTimeMillis() + (nonNullPlayback.expiresInSeconds * 1000L),
+                                   tierKey = tierKey,
+          +                        reusable = StreamCacheQuality.reusable(
+          +                            nonNullPlayback.itag, nonNullPlayback.bitrate, nonNullPlayback.sampleRate, effectiveTier
+          +                        ),
+                               )
+                           } else {
+                               songUrlCache.remove(mediaId)
+          @@ -4814,7 +4820,7 @@ class MusicService :
+               }
+           
+               // swaps a music video for its studio upload when the setting is on, even when the stream pack ignores preferStudio
+          -    private suspend fun resolveAudioStreamWithStudio(mediaId: String): Result<com.mochyy.mochymusic.module.catalog.BackendAudioStream> {
+          +    private suspend fun resolveAudioStreamWithStudio(mediaId: String, tier: String): Result<com.mochyy.mochymusic.module.catalog.BackendAudioStream> {
+                   val metered = connectivityManager.isActiveNetworkMetered
+                   if (studioForVideos) {
+                       val meta = currentMediaMetadata.value?.takeIf { it.id == mediaId }
+          @@ -4835,7 +4841,7 @@ class MusicService :
+                           if (studioId != null) {
+                               val studio = CatalogBackend.resolveAudioStream(
+                                   videoId = studioId,
+          -                        quality = streamQuality.name,
+          +                        quality = tier,
+                                   networkMetered = metered,
+                               ).getOrNull()
+                               if (studio != null) {
+          @@ -4847,7 +4853,7 @@ class MusicService :
+                   }
+                   val first = CatalogBackend.resolveAudioStream(
+                       videoId = mediaId,
+          -            quality = streamQuality.name,
+          +            quality = tier,
+                       networkMetered = metered,
+                       preferStudio = studioForVideos,
+                   )
+          @@ -4862,7 +4868,7 @@ class MusicService :
+                   } ?: return first
+                   val studio = CatalogBackend.resolveAudioStream(
+                       videoId = studioId,
+          -            quality = streamQuality.name,
+          +            quality = tier,
+                       networkMetered = metered,
+                   ).getOrNull() ?: return first
+                   Timber.tag("MusicService").i("$mediaId is a music video, playing studio upload $studioId")
+          diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/playback/StreamCacheQuality.kt b/app/src/main/kotlin/com/mochyy/mochymusic/playback/StreamCacheQuality.kt
+          index 61b2e64..6531b49 100644
+          --- a/app/src/main/kotlin/com/mochyy/mochymusic/playback/StreamCacheQuality.kt
+          +++ b/app/src/main/kotlin/com/mochyy/mochymusic/playback/StreamCacheQuality.kt
+          @@ -9,21 +9,16 @@ internal object StreamCacheQuality {
+               const val ProgressiveFallbackItag = 18
+               private val LowQualityItags = setOf(ProgressiveFallbackItag, 139, 249, 250, 599, 600)
+               private const val MinMediumBitrateBps = 100_000
+          +    private const val MinHighBitrateBps = 120_000
+               private const val MinStandardSampleRateHz = 44_100
+           
+          -    /** effective YouTube quality tier for the current setting, network and data saver state */
+          -    fun effectiveTier(quality: AudioQuality, networkMetered: Boolean, dataSaverActive: Boolean): AudioQuality = when {
+          +    /** Resolve Auto once for the backend and both caches. Data Saver already knows the network. */
+          +    fun effectiveTier(quality: AudioQuality, dataSaverActive: Boolean): AudioQuality = when {
+                   dataSaverActive -> AudioQuality.LOW
+          -        quality == AudioQuality.LOW -> AudioQuality.LOW
+          -        quality == AudioQuality.MEDIUM -> AudioQuality.MEDIUM
+          -        quality == AudioQuality.AUTO -> if (networkMetered) AudioQuality.MEDIUM else AudioQuality.HIGH
+          -        else -> AudioQuality.HIGH
+          +        quality == AudioQuality.AUTO -> AudioQuality.HIGH
+          +        else -> quality
+               }
+           
+          -    /** cache tag so a cached stream URL for one effective tier isn't reused after switching networks or quality */
+          -    fun urlTierKey(quality: AudioQuality, networkMetered: Boolean, dataSaverActive: Boolean): String =
+          -        effectiveTier(quality, networkMetered, dataSaverActive).name
+          -
+               /** true when the cached format satisfies the active tier (or when offline, where any cached copy should still play) */
+               fun isAcceptableForTier(
+                   format: FormatEntity?,
+          @@ -31,12 +26,17 @@ internal object StreamCacheQuality {
+                   offline: Boolean,
+               ): Boolean {
+                   if (offline || format == null) return true
+          -        // emergency progressive fallback (itag 18) is never kept as a permanent cached copy while online
+          -        if (format.itag == ProgressiveFallbackItag) return false
+          +        return reusable(format.itag, format.bitrate, format.sampleRate, wantedTier)
+          +    }
+          +
+          +    /** A fallback can finish playing. On the next start, ask again for the selected tier. */
+          +    fun reusable(itag: Int, bitrate: Int, sampleRate: Int?, wantedTier: AudioQuality): Boolean {
+          +        if (itag == ProgressiveFallbackItag) return false
+                   if (wantedTier == AudioQuality.LOW) return true
+          -        if (format.itag in LowQualityItags) return false
+          -        if (format.bitrate in 1 until MinMediumBitrateBps) return false
+          -        if (format.sampleRate != null && format.sampleRate in 1 until MinStandardSampleRateHz) return false
+          +        if (itag in LowQualityItags) return false
+          +        val minimum = if (wantedTier == AudioQuality.HIGH) MinHighBitrateBps else MinMediumBitrateBps
+          +        if (bitrate in 1 until minimum) return false
+          +        if (sampleRate != null && sampleRate in 1 until MinStandardSampleRateHz) return false
+                   return true
+               }
+           }
+          diff --git a/app/src/main/res/values/audiolab_quality_strings.xml b/app/src/main/res/values/audiolab_quality_strings.xml
+          index cc39102..3e2a280 100644
+          --- a/app/src/main/res/values/audiolab_quality_strings.xml
+          +++ b/app/src/main/res/values/audiolab_quality_strings.xml
+          @@ -4,7 +4,7 @@
+               <string name="aq_quality_high">High</string>
+               <string name="aq_quality_medium">Medium</string>
+               <string name="aq_quality_low">Low</string>
+          -    <string name="aq_desc_auto">High on Wi-Fi, Medium on mobile data</string>
+          +    <string name="aq_desc_auto">High on Wi-Fi and mobile data. Data Saver uses Low.</string>
+               <string name="aq_desc_high">The best the streamer has: less compression, more data</string>
+               <string name="aq_desc_medium">Around 128 kbps, easy on data</string>
+               <string name="aq_desc_low">The smallest streams, for slow connections</string>
+          diff --git a/app/src/test/kotlin/com/mochyy/mochymusic/playback/StreamCacheQualityTest.kt b/app/src/test/kotlin/com/mochyy/mochymusic/playback/StreamCacheQualityTest.kt
+          index 728257c..8dddd2c 100644
+          --- a/app/src/test/kotlin/com/mochyy/mochymusic/playback/StreamCacheQualityTest.kt
+          +++ b/app/src/test/kotlin/com/mochyy/mochymusic/playback/StreamCacheQualityTest.kt
+          @@ -22,13 +22,25 @@ class StreamCacheQualityTest {
+               )
+           
+               @Test
+          -    fun `effectiveTier maps AUTO on cellular to MEDIUM and honors Data Saver`() {
+          -        assertEquals(AudioQuality.HIGH, StreamCacheQuality.effectiveTier(AudioQuality.AUTO, networkMetered = false, dataSaverActive = false))
+          -        assertEquals(AudioQuality.MEDIUM, StreamCacheQuality.effectiveTier(AudioQuality.AUTO, networkMetered = true, dataSaverActive = false))
+          -        assertEquals(AudioQuality.HIGH, StreamCacheQuality.effectiveTier(AudioQuality.HIGH, networkMetered = true, dataSaverActive = false))
+          -        assertEquals(AudioQuality.MEDIUM, StreamCacheQuality.effectiveTier(AudioQuality.MEDIUM, networkMetered = false, dataSaverActive = false))
+          -        assertEquals(AudioQuality.LOW, StreamCacheQuality.effectiveTier(AudioQuality.HIGH, networkMetered = false, dataSaverActive = true))
+          -        assertEquals(AudioQuality.LOW, StreamCacheQuality.effectiveTier(AudioQuality.AUTO, networkMetered = true, dataSaverActive = true))
+          +    fun `auto requests high on every network and manual tiers survive`() {
+          +        for (quality in AudioQuality.entries) {
+          +            val requested = if (quality == AudioQuality.AUTO) AudioQuality.HIGH else quality
+          +            assertEquals(requested, StreamCacheQuality.effectiveTier(quality, dataSaverActive = false))
+          +            assertEquals(AudioQuality.LOW, StreamCacheQuality.effectiveTier(quality, dataSaverActive = true))
+          +        }
+          +    }
+          +
+          +    @Test
+          +    fun `high retries compressed fallbacks on replay without blocking offline use`() {
+          +        val fallback = format(251, 110_000)
+          +        assertTrue(StreamCacheQuality.isAcceptableForTier(fallback, AudioQuality.MEDIUM, false))
+          +        assertFalse(StreamCacheQuality.isAcceptableForTier(fallback, AudioQuality.HIGH, false))
+          +        assertTrue(StreamCacheQuality.isAcceptableForTier(fallback, AudioQuality.HIGH, true))
+          +        assertFalse(StreamCacheQuality.reusable(251, 119_999, 48_000, AudioQuality.HIGH))
+          +        assertTrue(StreamCacheQuality.reusable(251, 120_000, 48_000, AudioQuality.HIGH))
+          +        assertFalse(StreamCacheQuality.reusable(140, 128_000, 22_050, AudioQuality.HIGH))
+          +        assertTrue(StreamCacheQuality.reusable(0, 0, null, AudioQuality.HIGH))
+          +        assertTrue(StreamCacheQuality.isAcceptableForTier(null, AudioQuality.HIGH, false))
+               }
+           
+               @Test
+          PLAYIT_DIFF
+          mkdir -p ../out
+          git add -A
+          git archive --format=zip --prefix=Playit/ -o ../out/Playit-Android-Quality-Source.zip "$(git write-tree)"
+          cp LICENSE NOTICE ../out/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) >/dev/null
+          "$sdkmanager" --install 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
+
+      - name: Compile, test audio selection and assemble ARM64
+        working-directory: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            :app:compileArm64FossDebugKotlin :app:assembleArm64FossDebug \
+            :app:testArm64FossDebugUnitTest --tests 'com.mochyy.mochymusic.playback.StreamCacheQualityTest'
+          cp app/build/outputs/apk/arm64Foss/debug/app-arm64-foss-debug.apk ../out/Playit-Audio-Quality-arm64.apk
+          cp app/build/test-results/testArm64FossDebugUnitTest/TEST-com.mochyy.mochymusic.playback.StreamCacheQualityTest.xml ../out/quality-tests.xml
+
+      - name: Verify application, architecture and signing certificate
+        working-directory: out
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=Playit-Audio-Quality-arm64.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > certificate.txt
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.mochy.mochymusic.debug'" badging.txt
+          grep -Fx "application-label:'Playit'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          sha256sum *.apk *.zip > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playit-android-audio
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: playit-android-audio
+          path: out
+      - name: Publish the verified APK and its matching source as a preview
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          **Playit for Android ARM64 · Audio quality preview**
+
+          Auto requests High on Wi-Fi and mobile data. This can use more data. Manual tiers and Data Saver are respected. Lower quality fallbacks can finish playing and get a fresh request the next time you play the track online. Existing offline downloads are unchanged. Quality depends on the provider and recording.
+
+          This is a streaming-enabled Android debug build signed on a fresh runner. Android may reject installation over an older Playit build because the signing certificates differ. Back up your library before changing installations. The APK has passed build and signature checks. Listening tests on a physical device are still needed.
+
+          Made by Rajdeep. Made with love in India. Based on [Mochy Music by realidkroo](https://github.com/realidkroo/Mochy-Music) under GPL-3.0. The matching source, notices and checksums are included.
+          NOTES
+          gh release create "android-audio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Playit Android · Audio quality preview" --notes-file "$RUNNER_TEMP/notes.md" \
+            Playit-Audio-Quality-arm64.apk Playit-Android-Quality-Source.zip SHA256SUMS \
+            certificate.txt quality-tests.xml LICENSE NOTICE
