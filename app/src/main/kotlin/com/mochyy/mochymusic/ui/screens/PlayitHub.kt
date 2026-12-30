@@ -105,6 +105,7 @@ internal fun PlayitHub(nav: NavController) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            HubChip("AI DJ") { sheet = "discovery" }
             HubChip("Smart Music") { sheet = "smart" }
             HubChip("YouTube link") { sheet = "video" }
             HubChip("Moods") { mood = PlayitMix.now(hour); sheet = "mix" }
@@ -120,7 +121,7 @@ internal fun PlayitHub(nav: NavController) {
         contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp).imePadding()) {
             when (sheet) {
-                "smart" -> com.mochyy.mochymusic.smart.SmartPanel { sheet = "" }
+                "discovery", "smart" -> com.mochyy.mochymusic.smart.SmartPanel(discoverOnOpen = sheet == "discovery") { sheet = "" }
                 "video" -> {
                     var input by remember { mutableStateOf("") }
                     val link = remember(input) { VideoLink.parse(input) }

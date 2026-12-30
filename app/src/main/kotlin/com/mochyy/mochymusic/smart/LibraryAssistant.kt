@@ -77,6 +77,81 @@ internal object LibraryAssistant {
             nums.firstOrNull { it.groupValues[2].startsWith("song") || it.groupValues[2].startsWith("track") }?.groupValues?.get(1)?.toInt()?.coerceIn(1,100) ?: 30)
     }
 
+    // Fit a listening profile from recent plays and likes. CLAP vectors never leave the phone.
+    // Without the optional model the same ranking uses artist, genre and measured audio features.
+    suspend fun discover(ctx: Context, db: MusicDatabase): Picks = withContext(Dispatchers.IO) {
+        val recent = db.recentlyPlayedSongs(80).first()
+        val pool = (db.songsByCreateDateAsc().first() + db.localSongsByCreateDateAsc().first() + recent)
+            .distinctBy { it.id }
+        val byId = pool.associateBy { it.id }
+        val rank = recent.mapIndexed { i, s -> s.id to i }.toMap()
+        val weights = pool.associate { s ->
+            s.id to ((if (s.song.liked) 1f else 0f) +
+                (rank[s.id]?.let { 2f / (1f + it / 12f) } ?: 0f))
+        }
+        val artists = HashMap<String,Float>()
+        val genres = HashMap<String,Float>()
+        for (s in pool) {
+            val w = weights.getValue(s.id)
+            if (w <= 0f) continue
+            for (a in s.artists) artists[a.name] = (artists[a.name] ?: 0f) + w
+            s.song.genre?.takeIf { it.isNotBlank() }?.let { genres[it] = (genres[it] ?: 0f) + w }
+        }
+        val profile = FloatArray(512)
+        val features = HashMap<String,AudioRow>()
+        val index = VibeIndex.get(ctx)
+        index.each(true) { id, row ->
+            if (byId[id]?.let { signature(it) } != row.signature) return@each
+            features[id] = row.copy(vector = null)
+            val v = row.vector ?: return@each
+            val w = weights[id] ?: return@each
+            if (w > 0 && v.size == profile.size) for (i in v.indices) profile[i] += v[i] * w
+        }
+        val length = sqrt(profile.fold(0f) { sum, n -> sum + n*n })
+        val scores = HashMap<String,Float>()
+        if (length > 0f) {
+            for (i in profile.indices) profile[i] /= length
+            index.each(true) { id, row ->
+                val v = row.vector
+                if (id in features && v != null && v.size == profile.size) scores[id] = similarity(profile, v)
+            }
+        }
+        val choices = pool.map { s ->
+            val familiarity = s.artists.maxOfOrNull { artists[it.name] ?: 0f } ?: 0f
+            val genre = s.song.genre?.let { genres[it] } ?: 0f
+            val score = ln(1f + familiarity) + .6f * ln(1f + genre) +
+                6f * (scores[s.id] ?: 0f) + (if (s.song.liked) .45f else 0f) +
+                (if (s.song.totalPlayTime == 0L) .55f else 0f) -
+                (rank[s.id]?.let { 3f / (1f + it / 6f) } ?: 0f)
+            s to score
+        }.shuffled().sortedByDescending { it.second }.take(120).toMutableList()
+        val songs = ArrayList<MediaMetadata>()
+        var previous: AudioRow? = null
+        var artist = ""
+        while (songs.size < 30 && choices.isNotEmpty()) {
+            val last = previous
+            val next = choices.maxByOrNull { (s, value) ->
+                val row = features[s.id]
+                val flow = if (last != null && row != null) transitionAffinity(last, row) else 0f
+                value + flow - if (artist.isNotEmpty() && s.artists.firstOrNull()?.name == artist) 4f else 0f
+            } ?: break
+            choices.remove(next)
+            artist = next.first.artists.firstOrNull()?.name.orEmpty()
+            previous = features[next.first.id]
+            songs += next.first.toMediaMetadata()
+        }
+        Picks(Request(Action.FILTER_LIBRARY,"Discovery mix",emptyList(),0,30), songs,
+            false, scores.size, songs.sumOf { it.duration.coerceAtLeast(0) })
+    }
+
+    private fun transitionAffinity(a: AudioRow, b: AudioRow): Float {
+        val energy = 1f - abs(a.energy - b.energy).coerceIn(0f,1f)
+        if (a.bpm <= 0 || b.bpm <= 0) return energy
+        val ratio = a.bpm.toFloat() / b.bpm
+        val gap = minOf(abs(ratio - 1f), abs(2f * ratio - 1f), abs(.5f * ratio - 1f))
+        return energy + 2f / (1f + gap * 12f)
+    }
+
     suspend fun query(ctx: Context, db: MusicDatabase, input: String, seed: MediaMetadata?, llm: Boolean): Picks = withContext(Dispatchers.IO) {
         val chip = input.lowercase().takeIf { it in setOf("high energy","late night","instrumental","focus","vocals") }
         val ai = if (llm && seed == null && chip == null) runCatching { ollama(input) }.getOrNull() else null

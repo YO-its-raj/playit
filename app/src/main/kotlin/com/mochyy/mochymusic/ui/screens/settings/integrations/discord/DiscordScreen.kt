@@ -5,6 +5,7 @@ package com.mochyy.mochymusic.ui.screens.settings.integrations.discord
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import com.mochyy.mochymusic.ui.screens.devices.openPlayitConnect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -114,6 +115,8 @@ fun DiscordScreen(
         }
     }
 
+    val link = com.mochyy.mochymusic.ui.screens.devices.rememberDevicesLink()
+    val sheets = com.mochyy.mochymusic.ui.component.LocalZoomOutOverlayState.current
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.stableStatusBars.asPaddingValues().calculateTopPadding()
     val headerBottomPx = with(density) { (statusBarTop + HeaderHeight).toPx() }
@@ -127,6 +130,12 @@ fun DiscordScreen(
             onBack = { navController.navigateUp() },
         ) {
             IntegrationPageSubtitle(stringResource(R.string.discord_subtitle_rich_presence))
+            if (!viewModel.isConfigured) {
+                IntegrationPageSubtitle("Use Discord on Windows. Pair your phone, enable Remote control, then choose Control on the PC. In Playit for Windows, open Settings → Integrations → Discord and enter your Discord Application ID.")
+                androidx.compose.material3.Button(onClick = { sheets.openPlayitConnect(link) }) {
+                    androidx.compose.material3.Text("Connect to PC")
+                }
+            }
             DiscordToggleCard(
                 checked = settings.enabled,
                 onCheckedChange = { on -> viewModel.edit { copy(enabled = on) } },

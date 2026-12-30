@@ -6,8 +6,46 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.mochyy.mochymusic.eq.audio.StereoPeakGuard
+import com.mochyy.mochymusic.module.catalog.BackendAudioStream
 
 class StreamCacheQualityTest {
+    @Test
+    fun highOnlyRetriesAtStartAndOnlyAcceptsARealUpgrade() {
+        val low = BackendAudioStream("initial", itag = 250, bitrate = 64000, sampleRate = 48000, durationSec = 180)
+        val good = low.copy(streamUrl = "alternative", itag = 140, bitrate = 128000, sampleRate = 44100)
+        assertTrue(StreamCacheQuality.shouldRetry(low, AudioQuality.HIGH, 0L))
+        assertFalse(StreamCacheQuality.shouldRetry(low, AudioQuality.LOW, 0L))
+        assertFalse(StreamCacheQuality.shouldRetry(low, AudioQuality.HIGH, 1L))
+        assertFalse(StreamCacheQuality.shouldRetry(low.copy(fromStudio = true), AudioQuality.HIGH, 0L))
+        assertFalse(StreamCacheQuality.shouldRetry(good, AudioQuality.HIGH, 0L))
+        assertTrue(StreamCacheQuality.improves(low, good))
+        assertFalse(StreamCacheQuality.improves(low, good.copy(durationSec = 175)))
+        assertFalse(StreamCacheQuality.improves(low, good.copy(bitrate = 0)))
+        assertFalse(StreamCacheQuality.improves(low, good.copy(sampleRate = 22050)))
+        assertFalse(StreamCacheQuality.improves(low, good.copy(mimeType = "video/mp4")))
+        assertFalse(StreamCacheQuality.improves(low, good.copy(fromMusicVideo = true)))
+    }
+
+    @Test
+    fun boostedPeaksStayBoundedAndGainRecoversWithoutPumping() {
+        val guard = StereoPeakGuard()
+        for (rate in listOf(44100, 48000, 96000)) {
+            guard.reset(rate)
+            assertEquals(1f, guard.scale(0.8f), 0f)
+            val caught = guard.scale(2f)
+            assertEquals(StereoPeakGuard.CEILING, 2f * caught, 0.000001f)
+            repeat(rate / 40) { assertEquals(caught, guard.scale(0f), 0f) }
+            assertTrue(guard.scale(0f) > caught)
+            repeat(rate * 2) { guard.scale(0f) }
+            assertTrue(guard.resting)
+            repeat(rate) { n ->
+                val peak = (n % 501) / 100f
+                assertTrue(peak * guard.scale(peak) <= StereoPeakGuard.CEILING + 0.000001f)
+            }
+        }
+    }
+
 
     private fun format(itag: Int, bitrate: Int, sampleRate: Int? = 48_000, mime: String = "audio/webm") = FormatEntity(
         id = "vid1",

@@ -22,9 +22,12 @@ import com.mochyy.mochymusic.playback.queues.ListQueue
 import com.mochyy.mochymusic.ui.theme.LocalMusicLook
 import kotlinx.coroutines.*
 import java.time.LocalDateTime
+import com.mochyy.mochymusic.constants.*
+import com.mochyy.mochymusic.utils.rememberEnumPreference
+import com.mochyy.mochymusic.utils.rememberPreference
 
 @Composable
-internal fun SmartPanel(close: () -> Unit) {
+internal fun SmartPanel(discoverOnOpen: Boolean = false, close: () -> Unit) {
     val ctx = LocalContext.current
     val player = LocalPlayerConnection.current ?: return
     val current by player.mediaMetadata.collectAsState()
@@ -71,6 +74,24 @@ internal fun SmartPanel(close: () -> Unit) {
             else "${found.tracks.size} songs · ${found.duration/60} min · " +
                 (if (found.embedded > 0) "CLAP" else "Library tags") + if (found.model) " · Ollama" else ""
     }
+    fun discover() = job {
+        text = ""
+        results = null
+        status = "Matching your likes and recent plays…"
+        val found = LibraryAssistant.discover(ctx, db)
+        results = found
+        status = when {
+            found.tracks.isEmpty() -> "Save some songs or scan your local library to build a mix."
+            found.embedded > 0 -> "Audio AI · Personal mix from your library"
+            else -> "Personal mix · Library history and tags"
+        }
+    }
+    LaunchedEffect(discoverOnOpen) { if (discoverOnOpen) discover() }
+    val (transition, setTransition) = rememberEnumPreference(CrossmixModeKey, DefaultTransitionMode)
+    val (tempo, setTempo) = rememberEnumPreference(CrossmixTempoMatchKey, CrossmixTempoMatch.FULL)
+    val (always, setAlways) = rememberPreference(CrossmixAlwaysMixKey, true)
+    val (_, enableFade) = rememberPreference(CrossfadeEnabledKey, false)
+    val dj = transition == CrossmixMode.CROSSMIX && tempo != CrossmixTempoMatch.OFF && always
     fun mix() {
         val target = stems ?: return
         val original = source ?: return
@@ -95,6 +116,19 @@ internal fun SmartPanel(close: () -> Unit) {
     }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Smart Music", color = look.highlight, fontWeight = FontWeight.Black, fontSize = 25.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Button(enabled = !busy, onClick = { discover() }) { Text("Discover") }
+            Spacer(Modifier.weight(1f))
+            Text("DJ mode  ")
+            Switch(checked = dj, onCheckedChange = { on ->
+                setTransition(if (on) CrossmixMode.CROSSMIX else CrossmixMode.OFF)
+                enableFade(on)
+                setAlways(on)
+                if (on) setTempo(CrossmixTempoMatch.GENTLE)
+            })
+        }
+        Text("DJ mode blends tracks with gentle tempo matching. Switching it off disables transitions.",
+            color = Color.LightGray, fontSize = 12.sp, lineHeight = 16.sp)
         OutlinedTextField(text, { text = it.take(400); results = null }, modifier = Modifier.fillMaxWidth(),
             label = { Text("Describe your mix") }, placeholder = { Text("30-minute rainy study mix") }, maxLines = 3)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -2,6 +2,7 @@ package com.mochyy.mochymusic.playback
 
 import com.mochyy.mochymusic.constants.AudioQuality
 import com.mochyy.mochymusic.db.entities.FormatEntity
+import com.mochyy.mochymusic.module.catalog.BackendAudioStream
 
 // decides when a temporary playerCache copy is good enough for the active quality tier, so a low-bitrate mobile or emergency fallback stream never stays pinned on wi-fi
 internal object StreamCacheQuality {
@@ -17,6 +18,25 @@ internal object StreamCacheQuality {
         dataSaverActive -> AudioQuality.LOW
         quality == AudioQuality.AUTO -> AudioQuality.HIGH
         else -> quality
+    }
+
+    // A second codec is worth asking for only when a new High play got a known fallback.
+    // Never splice different encodings into the middle of a cached byte range.
+    fun shouldRetry(stream: BackendAudioStream, tier: AudioQuality, position: Long): Boolean =
+        tier == AudioQuality.HIGH && position == 0L && !stream.fromStudio &&
+            !reusable(stream.itag, stream.bitrate, stream.sampleRate, tier)
+
+    fun improves(original: BackendAudioStream, alternate: BackendAudioStream): Boolean {
+        if (alternate.streamUrl.isBlank() || !alternate.mimeType.startsWith("audio/")) return false
+        if (alternate.fromStudio != original.fromStudio || alternate.fromMusicVideo != original.fromMusicVideo) return false
+        val originalDuration = original.durationSec
+        val alternateDuration = alternate.durationSec
+        if (originalDuration != null && alternateDuration != null &&
+            kotlin.math.abs(originalDuration - alternateDuration) > 1) return false
+        if (!reusable(alternate.itag, alternate.bitrate, alternate.sampleRate, AudioQuality.HIGH)) return false
+        if (alternate.bitrate < MinHighBitrateBps || (alternate.sampleRate ?: 0) < MinStandardSampleRateHz) return false
+        // A progressive stream's reported bitrate includes video.
+        return original.itag == ProgressiveFallbackItag || alternate.bitrate >= original.bitrate
     }
 
     /** true when the cached format satisfies the active tier (or when offline, where any cached copy should still play) */

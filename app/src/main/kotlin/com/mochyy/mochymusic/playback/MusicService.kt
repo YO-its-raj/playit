@@ -1835,7 +1835,8 @@ class MusicService :
 
         // 15 s always, so a 24/192 dac stream keeps it even past the 6 mb cap, then up to 60 s while it fits under the cap so a weak signal doesn't stall the song
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+            // Only lower the first-play threshold. Retain the larger safety buffer after a stall.
+            .setBufferDurationsMs(15_000, 60_000, 350, 3_000)
             .setTargetBufferBytes(6 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -4718,7 +4719,21 @@ class MusicService :
 
             Timber.tag("MusicService").i("FETCHING STREAM: $mediaId | quality=$tierKey")
             val playbackData = runBlocking(Dispatchers.IO) {
-                resolveAudioStreamWithStudio(mediaId, tierKey)
+                val primary = resolveAudioStreamWithStudio(mediaId, tierKey)
+                val first = primary.getOrNull() ?: return@runBlocking primary
+                if (!StreamCacheQuality.shouldRetry(first, effectiveTier, dataSpec.position)) return@runBlocking primary
+                // Only request another representation of this exact track, never a title match.
+                val alternate = withTimeoutOrNull(1200L) {
+                    CatalogBackend.resolveAudioStream(
+                        videoId = mediaId,
+                        quality = tierKey,
+                        networkMetered = connectivityManager.isActiveNetworkMetered,
+                        preferMp4 = true,
+                    ).getOrNull()
+                }
+                if (alternate != null && StreamCacheQuality.improves(first, alternate)) {
+                    Result.success(alternate)
+                } else primary
             }.getOrElse { throwable ->
                 when (throwable) {
                     is PlaybackException -> throw throwable
@@ -5857,10 +5872,9 @@ class MusicService :
 
     // a picked song's stream found and its first seconds cached; the fetch runs on its own, so a pick that stops waiting still leaves it to the player
     private suspend fun warmPick(mediaId: String) {
-        if (!canFetchAhead()) return
         scope.async(Dispatchers.IO) {
-            if (!onThePhone(mediaId)) {
-                runCatching { warmStart(mediaId) }.onFailure { Timber.tag(TAG).d(it, "Couldn't fetch the start of picked $mediaId") }
+            if (canFetchAhead() && !onThePhone(mediaId)) {
+                runCatching { warmStart(mediaId, picked = true) }.onFailure { Timber.tag(TAG).d(it, "Couldn't fetch the start of picked $mediaId") }
             }
         }.await()
     }
@@ -5888,7 +5902,7 @@ class MusicService :
         cardsJob?.cancel()
         if (ids.isEmpty() || com.mochyy.mochymusic.utils.DataSaver.isActive(this)) return
         cardsJob = scope.launch(Dispatchers.IO) {
-            delay(2400)
+            delay(500)
             if (!canFetchAhead() || getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered) return@launch
             for (id in ids.distinct().take(3)) {
                 if (!isActive) break
@@ -5902,9 +5916,29 @@ class MusicService :
     }
 
     // reads a song's first bytes through the player's own data source, which keeps them in the player's cache
-    private fun warmStart(mediaId: String) {
+    private val warming = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+
+    // Home, the queue and a tap may all point to the same track. Share one cache write.
+    private suspend fun warmStart(mediaId: String, picked: Boolean = false) {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val key = streamQuality.name + ":" + mediaId
+        val pending = warming.putIfAbsent(key, done)
+        if (pending != null) {
+            if (picked) withTimeoutOrNull(250L) { pending.await() }
+            return
+        }
+        try {
+            primeStream(mediaId, picked)
+        } finally {
+            warming.remove(key, done)
+            done.complete(Unit)
+        }
+    }
+
+    private fun primeStream(mediaId: String, picked: Boolean) {
         val rate = database.formatBlocking(mediaId)?.bitrate?.takeIf { it > 0 }
-        val budget = rate?.let { (it * 12L / 8L).coerceIn(64L * 1024, 1024L * 1024) } ?: PrefetchBytes
+        // Don't delay a manual selection until twelve seconds of audio have arrived.
+        val budget = if (picked) 48L * 1024 else rate?.let { (it * 12L / 8L).coerceIn(64L * 1024, 1024L * 1024) } ?: PrefetchBytes
         if (playerCache.isCached(mediaId, 0, budget)) return
         val source = createDataSourceFactory().createDataSource()
         try {
@@ -7047,7 +7081,7 @@ class MusicService :
         const val CrossfadeStartWaitMs = 12_000L
         // about the first 20 to 30 seconds of a song, enough for a skip to start straight from the cache
         const val PrefetchBytes = 384L * 1024L
-        const val PrefetchDelayMs = 1_800L
+        const val PrefetchDelayMs = 550L
 
         /** how long a provider that failed on a song is passed over for it (Force playback) */
         const val FailedSourceMemoryMs = 10L * 60 * 1000

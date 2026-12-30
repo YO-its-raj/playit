@@ -22,7 +22,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 // a skip shouldn't keep you waiting on the old song, so its fade out is short whatever the length is set to
-private const val SkipOutMaxMs = 1_500f
+private const val SkipOutMaxMs = 120f
 // the effects' last repeats are faded by volume over the end of a pause or skip, so nothing rings into the stop
 private const val TailFadeFrom = 0.8f
 // a song restarts instead of going back once it's this far in, like the previous button always did
@@ -39,7 +39,7 @@ private const val PickReadyWaitMs = 5_000L
 // how far the old song dips while a picked one is still loading: enough to hear the tap land, never the silence that sounded like a stop
 private const val PickHoldLevel = 0.35f
 // the shortest the old song's last stretch down can be once the picked one is ready
-private const val PickOutMinMs = 200f
+private const val PickOutMinMs = 48f
 
 // fades and crossmix effects for pause, play and skips, so stopping or switching songs eases out instead of cutting
 @UnstableApi
@@ -248,7 +248,7 @@ class TransportTransitions(
         val from = currentLevel()
         stopFade(keepVolume = true)
         val outMs = min(lengthMs / 2f, SkipOutMaxMs)
-        val inMs = max(lengthMs / 2f, 300f)
+        val inMs = (lengthMs / 2f).coerceIn(80f, 180f)
         val songId = player.currentMediaItem?.mediaId
         val index = player.currentMediaItemIndex
         val processor = armOut(player, outMs)
@@ -294,7 +294,7 @@ class TransportTransitions(
         val from = currentLevel()
         stopFade(keepVolume = true)
         val outMs = min(lengthMs / 2f, SkipOutMaxMs)
-        val inMs = max(lengthMs / 2f, 300f)
+        val inMs = (lengthMs / 2f).coerceIn(80f, 180f)
         phase = Phase.Skipping
         pickedSong = song
         job = scope.launch {
