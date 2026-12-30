@@ -1,5 +1,7 @@
 # Playit • Open-source music player for Android and Windows
 
+**Support Playit:** If you enjoy Playit, consider a voluntary ₹100 tip toward independent development. [Support Rajdeep on the official Playit website](https://getplayit.pages.dev/#support). Downloads and features remain free; no payment is required.
+
 Playit lets you customize the player, follow synced lyrics and keep your music library in sync over your home Wi-Fi. Pair Android and Windows with a six-digit code. No account or paid sync service is required.
 
 | Platform | Download | Source and build guide |
