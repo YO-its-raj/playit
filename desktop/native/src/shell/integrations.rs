@@ -15,6 +15,40 @@ const LONGEST_WAIT: f64 = 240.0;
 // discord is told at most this often, plus on every song, pause or seek
 const PRESENCE_EVERY: f32 = 15.0;
 
+// Public Discord application identifier. Forks can supply their own at build time.
+// Never read a token or reuse a stale clientId left in an older profile.
+const PLAYIT_DISCORD_ID: &str = "1587806134683836639";
+
+fn discord_client(settings: &AppSettings) -> &'static str {
+    if !pref_bool(settings, &["integrations", "discord", "enabled"], false) {
+        return "";
+    }
+    option_env!("DISCORD_CLIENT_ID")
+        .map(str::trim)
+        .filter(|id| (17..=20).contains(&id.len()) && id.parse::<u64>().is_ok_and(|n| n > 0)
+            && id.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or(PLAYIT_DISCORD_ID)
+}
+
+#[test]
+fn discord_consent_controls_the_shared_client() {
+    let mut settings = AppSettings::default();
+    assert_eq!(discord_client(&settings), "");
+    for legacy_id in [None, Some(""), Some("broken"), Some("123456789012345678")] {
+        settings.prefs = serde_json::json!({"integrations":{"discord":{"enabled":true}}});
+        if let Some(old) = legacy_id {
+            settings.prefs["integrations"]["discord"]["clientId"] = old.into();
+        }
+        let selected = discord_client(&settings);
+        assert!(selected.parse::<u64>().is_ok_and(|n| n > 0));
+        if option_env!("DISCORD_CLIENT_ID").is_none() {
+            assert_eq!(selected, PLAYIT_DISCORD_ID);
+        }
+        settings.prefs["integrations"]["discord"]["enabled"] = false.into();
+        assert_eq!(discord_client(&settings), "");
+    }
+}
+
 // seconds heard between saves of the song playing now
 const CHECKPOINT_EVERY: f64 = 30.0;
 
@@ -113,10 +147,8 @@ impl Integrations {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn presence(&mut self, backend: &Backend, settings: &AppSettings, song: Option<&SongItem>, position: f64, duration: f64, playing: bool, now: f32) {
-        let id = pref_str(settings, &["integrations", "discord", "clientId"], option_env!("DISCORD_CLIENT_ID").unwrap_or("")).trim();
-        let on = pref_bool(settings, &["integrations", "discord", "enabled"], false)
-            && (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
-        let client = if on { id } else { "" };
+        let client = discord_client(settings);
+        let on = !client.is_empty();
         if self.presence_client != client {
             self.presence = None;
             self.presence_client = client.to_owned();

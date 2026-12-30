@@ -1,6 +1,10 @@
 # Playit Desktop for Windows x64
 
-Playit is based on [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop) by ryukeicii and contributors. See [Playit release notes and credits](NOTICE-PLAYIT.md) for the changes, provider behavior and privacy details. This source archive expands the desktop project that the Playit repository distributes as a ZIP. The preserved Mochy README below describes the upstream project.
+Playit is based on [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop) by ryukeicii and contributors. See [Playit release notes and credits](NOTICE-PLAYIT.md) for the changes, provider behavior and privacy details. The Windows source lives in the desktop folder on the main branch. See [how Playit works](../docs/HOW-PLAYIT-WORKS.md). The preserved Mochy README below describes the upstream project.
+
+## Discord Rich Presence
+
+Keep Discord Desktop open and turn on **Settings → Integrations → Discord → Show on my profile**. The app includes Playit’s public ID. This also shares songs while you control a paired phone. Disable the toggle to stop sharing.
 
 ## Pair Android and Windows
 

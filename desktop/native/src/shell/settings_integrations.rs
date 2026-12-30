@@ -29,7 +29,6 @@ pub(crate) struct IntegrationsUi {
     details: String,
     state: String,
     large_text: String,
-    client_id: String,
     lb_token: String,
     lfm_key: String,
     lfm_secret: String,
@@ -71,7 +70,6 @@ fn load_fields(shell: &mut Shell) {
     f.details = pref_str(s, &["integrations", "discord", "details"], "{name}").to_string();
     f.state = pref_str(s, &["integrations", "discord", "state"], "{artist}").to_string();
     f.large_text = pref_str(s, &["integrations", "discord", "largeText"], "{album}").to_string();
-    f.client_id = pref_str(s, &["integrations", "discord", "clientId"], "").to_string();
     f.lb_token = pref_str(s, &["integrations", "listenbrainz", "token"], "").to_string();
     f.lfm_key = pref_str(s, &["integrations", "lastfm", "key"], "").to_string();
     f.lfm_secret = pref_str(s, &["integrations", "lastfm", "secret"], "").to_string();
@@ -84,7 +82,7 @@ fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let (discord_line, discord_live) = match (discord_on, shell.backend.discord_status()) {
         (false, _) => ("Off".to_string(), false),
         (true, DiscordStatus::Connected) => ("Showing on your profile".to_string(), true),
-        (true, _) if discord_client_missing(shell) => ("Needs an application ID".to_string(), false),
+        (true, DiscordStatus::Off) => ("Ready to share when you play music".to_string(), false),
         (true, _) => ("Waiting for the Discord app".to_string(), false),
     };
     let lfm_user = pref_str(s, &["integrations", "lastfm", "user"], "").to_string();
@@ -155,11 +153,6 @@ fn hub_card<'a>(ui: &mut Ui, me: &'static str, glyph: &'static str, title: &'sta
         .child(icon("chevron", 15.0, TEXT_SECONDARY))
 }
 
-fn discord_client_missing(shell: &Shell) -> bool {
-    let id = pref_str(&shell.settings, &["integrations", "discord", "clientId"], option_env!("DISCORD_CLIENT_ID").unwrap_or("")).trim();
-    !(17..=20).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit())
-}
-
 fn discord_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let s = &shell.settings;
     let on = pref_bool(s, &["integrations", "discord", "enabled"], false);
@@ -208,32 +201,18 @@ fn discord_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> 
     });
     lines = lines.child(tokens);
 
-    let (id_field, id_changed, _) = text_field(
-        ui,
-        id("dc-client"),
-        &mut shell.settings_ui.integrations.client_id,
-        TextFieldOpts { placeholder: if option_env!("DISCORD_CLIENT_ID").is_some() { "Built in" } else { "Application ID" }, max_len: 24, digits_only: true, ..TextFieldOpts::default() },
-    );
-    if id_changed {
-        let v = shell.settings_ui.integrations.client_id.clone();
-        set_pref(&mut shell.settings, &["integrations", "discord", "clientId"], json!(v));
-        *dirty = true;
-    }
-
     let preview = discord_preview(shell, ui);
     col()
         .w_full()
         .child(back_button(ui, id("int-back"), "Integrations"))
         .child(page_title("Discord"))
+        .child(text("Keep Discord Desktop open. Sharing includes songs you control on a paired phone.", font(13.0, TEXT_SECONDARY).line_height(1.4)))
         .child(preview)
         .child(card_group().margin(14.0, 0.0, 0.0, 0.0).child(r_on).child(row_divider()).child(r_hide).child(row_divider()).child(r_btn))
         .child(section_title("Activity"))
         .child(kinds.margin(0.0, 0.0, 0.0, 4.0))
         .child(section_title("Lines"))
         .child(lines)
-        .child(section_title("Discord application ID"))
-        .child(text("Enter your public numeric Application ID, then turn on Show on my profile. Keep Discord Desktop open. This also shares music you control on a paired phone.", font(13.0, TEXT_SECONDARY).line_height(1.4)))
-        .child(card_group().pad(14.0, 14.0, 14.0, 14.0).child(id_field))
 }
 
 fn chip<'a>(ui: &mut Ui, me: crate::ui::Id, label: &'static str, active: bool) -> El<'a> {

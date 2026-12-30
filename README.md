@@ -4,24 +4,29 @@
 
 Playit lets you customize the player, follow synced lyrics and keep your music library in sync over your home Wi-Fi. Pair Android and Windows with a six-digit code. No account or paid sync service is required.
 
+**[How Playit works and how to build it](docs/HOW-PLAYIT-WORKS.md)** · [Android source](app/src/main/kotlin/com/mochyy/mochymusic/) · [Windows source](desktop/native/src/) · [Windows core](desktop/core/src/) · [Tests](app/src/test/)
+
+Android uses Kotlin, Jetpack Compose and Media3. The Windows app uses Rust. The full source lives in the folders on this branch. The ZIP files at the root contain older snapshots.
+
 | Platform | Download | Source and build guide |
 | --- | --- | --- |
-| Android ARM64 · Wi-Fi sync | [Playit Sync APK](https://github.com/YO-its-raj/playit/releases/tag/android-playit-sync-preview) | [Connect screen](app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/devices/) · [Cloud build](.github/workflows/playit-sync.yml) |
+| Android ARM64 · Wi-Fi sync | [Playit Sync APK](https://github.com/YO-its-raj/playit/releases/download/discord-toggle-preview/Playit-Discord-arm64.apk) | [Connect screen](app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/devices/) · [Cloud build](.github/workflows/playit-sync.yml) |
 | Android ARM64 · Original app | [Playit Studio APK](https://github.com/YO-its-raj/playit/releases/tag/android-studio-compatible) | [Kotlin and Jetpack Compose](app/src/main/) · [Android build](MUSIC-STYLES.md#build-the-android-app) |
-| Windows x64 | [Wi-Fi sync preview](https://github.com/YO-its-raj/playit/releases/tag/desktop-wifi-sync-preview) | [Native Rust app](desktop/native/src/) · [Windows build](desktop/README.md#playit-build-and-checks) |
+| Windows x64 | [Playit for Windows](https://github.com/YO-its-raj/playit/releases/download/discord-toggle-preview/Playit-Discord-x64.exe) | [Native Rust app](desktop/native/src/) · [Windows build](desktop/README.md#playit-build-and-checks) |
 
 **Playit Sync installs as a separate app.** Keep your original Playit installed. The new preview starts with its own library. For a local build, add `-PplayitSyncPreview=true` to the [Android build command](MUSIC-STYLES.md#build-the-android-app). Local builds use your own signing key.
 
 Already using the first Android release? Use the Studio APK above for the original signing key. This branch includes the [audio quality changes](https://github.com/YO-its-raj/playit/releases/tag/android-audio-52692311205-1). That separate preview uses a different signing key. Keep your existing installation if Android reports a signature mismatch.
 
-## Audio and AI DJ preview
+## Discord Rich Presence
 
-[Android ARM64 APK](https://github.com/YO-its-raj/playit/releases/download/audio-dj-preview/Playit-Audio-arm64.apk) · [Windows x64 EXE](https://github.com/YO-its-raj/playit/releases/download/audio-dj-preview/Playit-Audio-x64.exe) · [Sources and checksums](https://github.com/YO-its-raj/playit/releases/tag/audio-dj-preview)
+Open Discord Desktop and start a song in the [Windows preview](https://github.com/YO-its-raj/playit/releases/tag/discord-toggle-preview). Turn on **Settings → Integrations → Discord → Show on my profile**. Playit includes the public application ID. Sharing starts off. To show music from a paired phone, enable remote control and select **Control** on Windows. The status appears on the computer user’s Discord profile.
+
+## Audio and AI DJ
 
 - On Android, open **Home → AI DJ**, turn on **DJ mode** for gentle tempo matching, then choose **Play results**. The mix uses your likes, listening history and library tags. Optional CLAP audio matching needs the model download and indexed local tracks.
 - On Windows, Home suggests new music as you listen. In **Audio Lab → Transition → DJ mode**, the player adapts overlap to the track length and artist, keeping album tracks together without a fade.
 - Both players can prepare upcoming songs and protect against clipping. Use High quality with Data Saver off. The source and network determine fidelity and startup time. Preparing tracks can consume extra bandwidth.
-- For optional Discord Rich Presence, keep Discord Desktop open. In Windows **Settings → Integrations → Discord**, enter the public Application ID of your app from the [Discord developer portal](https://discord.com/developers/applications), then enable **Show on my profile**. Never paste a token. Your activity includes tracks you control on a paired phone.
 
 ## Pair your phone and PC
 
