@@ -104,3 +104,14 @@ output-metadata.json
 vcs.xml
 lint/
 /graphify-out/
+
+# Playit desktop builds and local signing material
+/desktop/**/target/
+!/desktop/native/src/bin/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+!docs/PLAYIT-ENGINE.md
+!docs/notes/

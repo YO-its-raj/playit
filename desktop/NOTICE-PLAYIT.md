@@ -1,0 +1,32 @@
+# Playit Desktop — native Rust Windows release
+
+Playit Desktop is a GPL-3.0 derivative of **Mochy Desktop**, by **ryukeicii** and its contributors, from https://github.com/ryukeicii/Mochy-Desktop/ at upstream commit `99ac5620f19af259f9a724676141013357a0e2b5`.
+It retains their source, native GPU-rendered user interface, native local audio engine, and upstream README credits. Playit-specific changes by Rajdeep Mandal with RAJ (AI-assisted development). It is not the official Mochy release. Upstream and third-party copyright notices remain applicable.
+
+## Playit Desktop for Windows x64
+
+This build updates the searchable-library edition from [YO-its-raj/playit](https://github.com/YO-its-raj/playit) at revision `1dc697789da99ad4250bb1eb1e28ad8f3ba8eff1e9c10fa6adbbee8d67b7d179`. Online playback, prefetching, fallback and release checks were added on 28–29 December 2026 with AI assistance. The version number and profile directory are unchanged. The executable is unsigned.
+
+Open **Playit-Desktop-x64.exe**, select **Search**, type a song or artist and click a song. No account, external player, FFmpeg, yt-dlp, configuration file or separate runtime installation is needed for music playback on a compatible Windows 10/11 x64 PC. Internet access and working graphics and audio drivers are required. Close an older Playit Desktop window before starting this build because both use the same profile.
+
+### Playback and privacy
+
+- The app requests the online home feed, artwork, search suggestions, search results and radio from YouTube Music and YouTube. Search text is sent as you type. Playback uses the two guest clients, request headers and automatic visitor data handling from Mochy Desktop. The native Rust player can use direct AAC and Opus streams or an unencrypted, audio-only HLS playlist offered for the same recording. It skips playlists that require keys.
+- Playit checks that the start and end of the audio are available. It caches the stream address and up to 96 KiB of starting audio for direct streams, or the playlist and first and last AAC segments for HLS. Search can prepare an exact song suggestion and the first two songs in the results. Pausing the pointer on a result prepares it too. Data Saver turns off speculative audio loading. The in-memory cache holds at most 48 entries and honors provider expiry with a safety margin. Normal playback buffers audio in memory.
+- If neither YouTube client can supply a playable link, Playit looks for a matching file or saved catalog entry, preferring lossless formats. If no copy plays, the title and artist are sent to [Audius](https://docs.audius.co/) to check for a matching public stream. The app compares title and artist and checks duration when known. Availability, region, bandwidth and recording metadata affect results. An unavailable track may still fail, and first playback on a cold connection may take time.
+- No music, credentials or sidecar programs are distributed. Only play content you have permission to access. Music downloads, automatic updates, custom provider modules and external account integrations remain disabled.
+
+### Playit Wi-Fi sync
+
+This edition restores the local pairing feature of Mochy Desktop for Playit. The Windows app starts device discovery when you choose **Settings → Device integration → Pair a device** or reopen Playit with a paired device. On Android, open **Connect → Add more devices here**, select the PC and enter the six digits. Use only your own devices on trusted private Wi-Fi. Pairing permits exchange of profile information, track metadata, playlists, likes and listening history. The PC stores pairing data under its app profile. Treat that directory as private.
+
+Sync runs in the background with both apps open. Playit checks for peers about every 20 seconds. Large libraries can take longer. Select a device to sync manually, change permissions or unlink. Remote control and streaming local files start off for new pairs on Windows. Review permissions on Android separately. Unlinking stops future sync. Previously copied library entries may remain. Local connections use HTTP with authenticated requests, so avoid shared networks. This build does not request cloud backup credentials or change firewall settings.
+
+### Existing library features
+
+- Import audio files or folders in **Local**. Local search, playlists, queue, EQ, artwork and local lyrics are retained.
+- For online playback, copy the direct public HTTPS URL of an audio file you own or have permission to stream, then choose **Local > Add > Paste authorized audio URL**. Select the saved track. No requests are made when saving the link; playback uses the stored validated URL. Original source bytes are decoded without network transcoding. Source/device determine output quality and sample rate.
+- To search an online library without pasting each track URL, copy a public HTTPS JSON catalog URL for an authorized file library and choose **Local > Add > Connect/refresh online library**. The manifest is fetched only on explicit connect/refresh, and its title, artist and album metadata is indexed with local tracks. Use the existing **Search** tab, then select a result to stream with progressive in-memory buffering, no song file saved. Choose **Disconnect online library** to remove the cached catalog. Local files and manually saved links stay unchanged.
+- This example shows how a version 1 catalog is structured. `{"version":1,"tracks":[{"title":"My recording","artist":"Me","album":"Optional","url":"https://audio.example.org/my-recording.flac"}]}`. Host it as application/json on the same public HTTPS origin as the authorized files, no queries, credentials or redirects. Titles are required. Artists and albums are optional. Manifest at most 1 MiB / 1000 tracks. No music catalog is bundled.
+- For manual import, accepted links are direct supported audio-file URLs with standard HTTPS, public DNS/IPv4, a supported media content type and file length under 128 MiB. The direct-link importer rejects redirects, credentials, query strings, DRM, manifest playlists, service URLs and private network addresses. The registry supports up to 1000 links per profile. Playit imposes no play count and shows no ads. Providers may have availability, bandwidth or licensing limits.
+- **Local > Add > Import Spotify playlist** reads a user-supplied CSV/JSON metadata export and creates playlists of matching indexed local files without Spotify login or fetching media. Missing/ambiguous/skipped tracks are reported.

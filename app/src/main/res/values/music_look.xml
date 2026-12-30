@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_look_title">Music style</string>
+    <string name="music_look_author">Made by Rajdeep</string>
+    <string name="music_look_origin">Made with love in India</string>
+    <string name="music_look_credit">Based on Mochy Music by realidkroo</string>
+    <string name="music_look_green">Green</string>
+    <string name="music_look_rose">Rose</string>
+    <string name="music_look_mochy">Playit</string>
+    <string name="music_look_player">Now playing style</string>
+    <string name="music_look_green_detail">Square covers, an album gradient and five playback controls</string>
+    <string name="music_look_rose_detail">Rounded artwork, shifting album colors and a volume slider</string>
+    <string name="music_look_mochy_detail">Playit’s Flagship player with ambient colors and stacked cards</string>
+    <string name="music_look_accent">Accent color</string>
+    <string name="music_look_labels">Show tab names</string>
+    <string name="music_look_play">Tint the round play button</string>
+    <string name="music_look_rows">Shortcut rows</string>
+    <string name="music_look_more">Discover</string>
+    <string name="music_look_empty">Find music to start your collection</string>
+    <string name="music_look_custom">Custom color</string>
+    <string name="music_look_apply">Apply</string>
+    <string name="music_look_module">Your active look module controls the theme. Turn it off in Modules to see these styles.</string>
+    <string name="music_look_shuffle_repeat">Shuffle and repeat</string>
+    <string name="music_look_shuffle_caption">Shuffle on the left, repeat on the right</string>
+    <string name="music_look_tube">YT Music</string>
+    <string name="music_look_tube_detail">Red accents, full-width Quick picks and a dedicated Up next bar</string>
+</resources>

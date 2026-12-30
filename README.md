@@ -1,13 +1,31 @@
-# Playit for Android
+# Playit • Open-source music player for Android and Windows
 
-## Playit public source and downloads
+Playit lets you customize the player, follow synced lyrics and keep your music library in sync over your home Wi-Fi. Pair Android and Windows with a six-digit code. No account or paid sync service is required.
 
-- [Android source snapshot (GPL-3.0)](https://github.com/YO-its-raj/playit/releases/tag/android-source-2026-12-27) — all 481 changes, pinned Mochy Music base, checksums and reconstruction instructions. This snapshot is not a claim of binary reproducibility.
-- [Windows portable preview and its source (GPL-3.0)](https://github.com/YO-its-raj/playit/releases/tag/v1.1.0-desktop-preview) — Rust/Tauri app and optional self-hosted sync server.
-- [Android APK](https://github.com/YO-its-raj/playit/releases/latest).
+| Platform | Download | Source and build guide |
+| --- | --- | --- |
+| Android ARM64 | [Playit Studio APK](https://github.com/YO-its-raj/playit/releases/tag/android-studio-compatible) | [Kotlin and Jetpack Compose](app/src/main/) · [Android build](MUSIC-STYLES.md#build-the-android-app) |
+| Windows x64 | [Wi-Fi sync preview](https://github.com/YO-its-raj/playit/releases/tag/desktop-wifi-sync-preview) | [Native Rust app](desktop/native/src/) · [Windows build](desktop/README.md#playit-build-and-checks) |
 
-The Playit application source is distributed under GPL-3.0; its matching license is included in each source archive. The root Apache-2.0 notice pertains to Gradle tooling. Upstream attribution is retained. Only use media you have rights to play.
+Already using the first Android release? Use the Studio APK above for the original signing key. This branch includes the [audio quality changes](https://github.com/YO-its-raj/playit/releases/tag/android-audio-52692311205-1). That separate preview uses a different signing key. Keep your existing installation if Android reports a signature mismatch.
 
+## Pair your phone and PC
+
+1. Open both apps on the same trusted private Wi-Fi. In the Windows preview, go to **Settings → Device integration → Pair a device**.
+2. In Playit on Android, open **Connect → Add more devices here**. Select the PC and enter the six digits shown on Windows. If it is missing, use the address displayed under the code.
+3. Keep both apps running. Likes, playlists and listening history sync automatically. Use **Sync library** to refresh manually. Review permissions on each device to enable remote playback or local file streaming.
+
+Only pair devices you trust. The local connection uses authenticated HTTP. Profile information and library data may be visible to others on the network. Read [what gets shared and how to unlink](desktop/NOTICE-PLAYIT.md#playit-wi-fi-sync).
+
+## Explore the code
+
+- [Android player and audio quality](app/src/main/kotlin/com/mochyy/mochymusic/playback/) · [Kinetic lyrics](app/src/main/kotlin/com/mochyy/mochymusic/ui/player/kinetic/) · [Feature guide](docs/PLAYIT-ENGINE.md)
+- [Android sync](app/src/main/kotlin/com/mochyy/mochymusic/link/) · [Windows sync and tests](desktop/core/src/link/) · [Library](desktop/core/src/library/)
+- [Service modules](modules/) · [Providers](providers/) · [Report a bug](https://github.com/YO-its-raj/playit/issues)
+
+Playit for Android builds on [Mochy Music by realidkroo](https://github.com/realidkroo/Mochy-Music/tree/2961b853b937c99aef86232406f4e6ec9fb68255). The Windows app builds on [Mochy Desktop by ryukeicii and contributors](https://github.com/ryukeicii/Mochy-Desktop). Both are distributed under [GPL-3.0](LICENSE). The [Gradle wrapper license](gradle/wrapper/LICENSE) and [notice](gradle/wrapper/NOTICE) cover Gradle tooling. Use only media you have permission to play.
+
+[Original Android source snapshot](https://github.com/YO-its-raj/playit/releases/tag/android-source-2026-12-27) · [Earlier Windows preview and source](https://github.com/YO-its-raj/playit/releases/tag/v1.1.0-desktop-preview)
 
 Made by Rajdeep. Made with love in India.
 
