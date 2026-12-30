@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [Arm64, Universal, Lint, Tests]
+        task: [Arm64, Lint, Tests]
     steps:
       - name: Check out this exact revision
         shell: bash
@@ -46,7 +46,7 @@ jobs:
           TASK: ${{ matrix.task }}
         run: |
           set -euo pipefail
-          opts=(-PplayitSyncRelease=true -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 --no-parallel "-Dorg.gradle.jvmargs=-Xmx9g -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process)
+          opts=(-PplayitSyncRelease=true -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 --no-daemon -Pkotlin.compiler.execution.strategy=in-process)
           if [ "$TASK" = Lint ]; then
             ./gradlew "${opts[@]}" :app:lintArm64FossRelease
           elif [ "$TASK" = Tests ]; then
@@ -93,7 +93,8 @@ jobs:
           set -euo pipefail
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          "$sdk/sdkmanager" --install emulator 'system-images;android-35;google_apis;x86_64'
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$sdk/sdkmanager" --install platform-tools emulator 'system-images;android-35;google_apis;x86_64'
           echo no | "$sdk/avdmanager" create avd -n playit -k 'system-images;android-35;google_apis;x86_64' --force
           sudo chown "$(id -u)" /dev/kvm
           export TEMP_PASS="$(openssl rand -hex 24)"
