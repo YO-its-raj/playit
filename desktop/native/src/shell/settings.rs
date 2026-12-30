@@ -726,17 +726,19 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
             let quality_sub = match shell.settings.audio_quality.as_str() {
                 "high" => "Highest stream quality",
                 "low" => "Reduced data usage",
-                _ => "Adaptive bitrate",
+                _ => "Best available unless Data Saver is on",
             };
             let t_mode = pref_str(&shell.settings, &["playback", "transition"], "gapless");
             let t_secs = pref_f32(&shell.settings, &["playback", "crossfadeSecs"], 6.0).clamp(1.0, 12.0);
-            let t_cross = t_mode == "crossfade";
-            let t_label = if t_cross {
+            let t_cross = matches!(t_mode, "crossfade" | "dj");
+            let t_label = if t_mode == "dj" {
+                "DJ mode".to_string()
+            } else if t_cross {
                 format!("Crossfade · {}s", t_secs.round() as i32)
             } else {
                 "Gapless".to_string()
             };
-            let t_overlap = if t_cross { 0.18 + 0.62 * (t_secs - 1.0) / 11.0 } else { 0.04 };
+            let t_overlap = if t_mode == "dj" { 0.58 } else if t_cross { 0.18 + 0.62 * (t_secs - 1.0) / 11.0 } else { 0.04 };
 
             let eq_id = id("alab-open-eq");
             let eq_h = hover(ui, eq_id);
@@ -1204,7 +1206,7 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
 fn transition_section<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let mode = pref_str(&shell.settings, &["playback", "transition"], "gapless").to_string();
     let secs = pref_f32(&shell.settings, &["playback", "crossfadeSecs"], 6.0).clamp(1.0, 12.0);
-    let modes = [("gapless", "Gapless", 0.04), ("crossfade", "Crossfade", 0.18 + 0.62 * (secs - 1.0) / 11.0)];
+    let modes = [("gapless", "Gapless", 0.04), ("crossfade", "Crossfade", 0.18 + 0.62 * (secs - 1.0) / 11.0), ("dj", "DJ mode", 0.58)];
     let mut cards = row().w_full().gap(10.0);
     for (i, (key, label, overlap)) in modes.iter().enumerate() {
         let me = id_at("pb-transition", i);
@@ -1215,7 +1217,7 @@ fn transition_section<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
         let picked = mode == *key;
         let h = hover(ui, me);
         let lit = ui.flag(crate::ui::sub(me, 3), picked, 0.3);
-        let picture = transition_picture::picture(ui, me, *overlap, picked && *key == "crossfade").w_full().h(64.0);
+        let picture = transition_picture::picture(ui, me, *overlap, picked && *key != "gapless").w_full().h(64.0);
         cards = cards.child(
             col()
                 .id(me)
@@ -1231,6 +1233,9 @@ fn transition_section<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
         );
     }
     let mut block = col().w_full().gap(10.0).child(cards);
+    if mode == "dj" {
+        block = block.child(text("Adaptive fades of up to 7 seconds. Songs from the same album stay gapless.", font(13.0, TEXT_SECONDARY).line_height(1.4)));
+    }
     if mode == "crossfade" {
         let (r_len, len_changed) = slider_row(ui, id("pb-xfade"), "Length", format!("{}s", secs.round() as i32), secs, 1.0, 12.0, 1.0);
         if let Some(v) = len_changed {

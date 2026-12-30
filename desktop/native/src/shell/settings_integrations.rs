@@ -80,7 +80,7 @@ fn load_fields(shell: &mut Shell) {
 
 fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let s = &shell.settings;
-    let discord_on = pref_bool(s, &["integrations", "discord", "enabled"], true);
+    let discord_on = pref_bool(s, &["integrations", "discord", "enabled"], false);
     let (discord_line, discord_live) = match (discord_on, shell.backend.discord_status()) {
         (false, _) => ("Off".to_string(), false),
         (true, DiscordStatus::Connected) => ("Showing on your profile".to_string(), true),
@@ -156,12 +156,13 @@ fn hub_card<'a>(ui: &mut Ui, me: &'static str, glyph: &'static str, title: &'sta
 }
 
 fn discord_client_missing(shell: &Shell) -> bool {
-    option_env!("DISCORD_CLIENT_ID").is_none() && pref_str(&shell.settings, &["integrations", "discord", "clientId"], "").trim().is_empty()
+    let id = pref_str(&shell.settings, &["integrations", "discord", "clientId"], option_env!("DISCORD_CLIENT_ID").unwrap_or("")).trim();
+    !(17..=20).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn discord_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let s = &shell.settings;
-    let on = pref_bool(s, &["integrations", "discord", "enabled"], true);
+    let on = pref_bool(s, &["integrations", "discord", "enabled"], false);
     let hide = pref_bool(s, &["integrations", "discord", "clearOnPause"], false);
     let buttons = pref_bool(s, &["integrations", "discord", "buttons"], true);
     let listening = pref_str(s, &["integrations", "discord", "kind"], "listening") != "playing";
@@ -230,7 +231,8 @@ fn discord_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> 
         .child(kinds.margin(0.0, 0.0, 0.0, 4.0))
         .child(section_title("Lines"))
         .child(lines)
-        .child(section_title("Discord app"))
+        .child(section_title("Discord application ID"))
+        .child(text("Enter your public numeric Application ID, then turn on Show on my profile. Keep Discord Desktop open. This also shares music you control on a paired phone.", font(13.0, TEXT_SECONDARY).line_height(1.4)))
         .child(card_group().pad(14.0, 14.0, 14.0, 14.0).child(id_field))
 }
 
@@ -264,7 +266,7 @@ fn discord_preview<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
     let a = activity(&shell.settings, &song, position, duration, playing || shell.current.is_none());
     let scale = 2.0;
     let cover = a.large_image.as_deref().and_then(|url| shell.images.get(&shell.backend, url, 80.0, 80.0, scale));
-    let heading = if a.kind == 2 { "LISTENING TO MOCHY" } else { "PLAYING MOCHY" };
+    let heading = if a.kind == 2 { "LISTENING TO PLAYIT" } else { "PLAYING PLAYIT" };
     let art = match cover {
         Some(img) => image(img).size(80.0, 80.0).radius(10.0).clip(),
         None => row().size(80.0, 80.0).radius(10.0).center().bg(Color::hex(0x2b2d31)).child(icon("music", 26.0, DC_MUTED)),

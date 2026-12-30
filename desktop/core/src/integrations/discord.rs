@@ -95,6 +95,8 @@ fn run(rx: Receiver<Msg>, mut client_id: String, status: Arc<AtomicU8>) {
             match m {
                 Msg::Set(a) => wanted = a,
                 Msg::ClientId(id) => {
+                    if client_id == id { continue; }
+                    tried = None;
                     client_id = id;
                     pipe = None;
                     sent = None;
@@ -117,7 +119,6 @@ fn run(rx: Receiver<Msg>, mut client_id: String, status: Arc<AtomicU8>) {
             sent = None;
         }
         let Some(p) = pipe.as_mut() else { continue };
-        status.store(2, Ordering::Release);
         if sent.as_ref() == Some(&wanted) {
             continue;
         }
@@ -126,7 +127,10 @@ fn run(rx: Receiver<Msg>, mut client_id: String, status: Arc<AtomicU8>) {
             "args": { "pid": std::process::id(), "activity": wanted.as_ref().map(activity_json).unwrap_or(Value::Null) },
             "nonce": uuid::Uuid::new_v4().to_string(),
         });
-        if p.send(1, &payload).is_ok() && p.receive().is_ok() {
+        if p.send(1, &payload).is_ok() && p.receive().is_ok_and(|reply| {
+            reply["nonce"] == payload["nonce"] && reply["evt"] != "ERROR" && reply["cmd"] == "SET_ACTIVITY"
+        }) {
+            status.store(if wanted.is_some() { 2 } else { 0 }, Ordering::Release);
             sent = Some(wanted.clone());
         } else {
             // discord went away, so the next pass looks for it again
@@ -189,7 +193,7 @@ pub fn line(text: &str, max: usize) -> Option<String> {
 
 // fills the placeholders people can put in any line
 pub fn fill(template: &str, title: &str, artist: &str, album: &str) -> String {
-    template.replace("{name}", title).replace("{artist}", artist).replace("{album}", album).replace("{app}", "Mochy")
+    template.replace("{name}", title).replace("{artist}", artist).replace("{album}", album).replace("{app}", "Playit")
 }
 
 #[cfg(unix)]
@@ -289,6 +293,6 @@ mod tests {
         assert_eq!(line("  ", 128), None);
         assert_eq!(line("a", 128).unwrap().chars().count(), 2);
         assert_eq!(line(&"x".repeat(200), 128).unwrap().chars().count(), 128);
-        assert_eq!(fill("{artist} on {app}", "Song", "Someone", ""), "Someone on Mochy");
+        assert_eq!(fill("{artist} on {app}", "Song", "Someone", ""), "Someone on Playit");
     }
 }

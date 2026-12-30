@@ -12,6 +12,15 @@ Playit lets you customize the player, follow synced lyrics and keep your music l
 
 Already using the first Android release? Use the Studio APK above for the original signing key. This branch includes the [audio quality changes](https://github.com/YO-its-raj/playit/releases/tag/android-audio-52692311205-1). That separate preview uses a different signing key. Keep your existing installation if Android reports a signature mismatch.
 
+## Audio and AI DJ preview
+
+[Android ARM64 APK](https://github.com/YO-its-raj/playit/releases/download/audio-dj-preview/Playit-Audio-arm64.apk) · [Windows x64 EXE](https://github.com/YO-its-raj/playit/releases/download/audio-dj-preview/Playit-Audio-x64.exe) · [Sources and checksums](https://github.com/YO-its-raj/playit/releases/tag/audio-dj-preview)
+
+- On Android, open **Home → AI DJ**, turn on **DJ mode** for gentle tempo matching, then choose **Play results**. The mix uses your likes, listening history and library tags. Optional CLAP audio matching needs the model download and indexed local tracks.
+- On Windows, Home suggests new music as you listen. In **Audio Lab → Transition → DJ mode**, the player adapts overlap to the track length and artist, keeping album tracks together without a fade.
+- Both players can prepare upcoming songs and protect against clipping. Use High quality with Data Saver off. The source and network determine fidelity and startup time. Preparing tracks can consume extra bandwidth.
+- For optional Discord Rich Presence, keep Discord Desktop open. In Windows **Settings → Integrations → Discord**, enter the public Application ID of your app from the [Discord developer portal](https://discord.com/developers/applications), then enable **Show on my profile**. Never paste a token. Your activity includes tracks you control on a paired phone.
+
 ## Pair your phone and PC
 
 1. Open both apps on the same trusted private Wi-Fi. In the Windows preview, go to **Settings → Device integration → Pair a device**.

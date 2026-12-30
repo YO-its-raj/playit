@@ -55,6 +55,33 @@ mod repeat_tests {
     }
 }
 
+// DJ uses the existing equal-power mixer. Album sequences stay gapless, short
+// tracks get shorter blends, and songs by the same artist get a longer overlap.
+fn dj_overlap(current: Option<&SongItem>, next: Option<&SongItem>) -> f32 {
+    let (Some(a), Some(b)) = (current, next) else { return 0.0 };
+    if a.id == b.id || a.album.as_ref().zip(b.album.as_ref())
+        .is_some_and(|(a, b)| !a.id.is_empty() && a.id == b.id) { return 0.0; }
+    let seconds = a.duration.unwrap_or(150).min(b.duration.unwrap_or(150));
+    if seconds < 20 { return 0.0; }
+    let related = a.artists.first().zip(b.artists.first())
+        .is_some_and(|(x, y)| !x.name.is_empty() && x.name.eq_ignore_ascii_case(&y.name));
+    (seconds as f32 * 0.065).min(if related { 7.0 } else { 4.5 })
+}
+
+#[test]
+fn dj_keeps_album_sequences_gapless_and_shortens_short_transitions() {
+    let make = |id: &str, length: i64, album: &str| -> SongItem {
+        serde_json::from_value(serde_json::json!({"id":id, "title":id, "artists":[], "duration":length, "thumbnail":"",
+            "album":{"name":album, "id":album}})).unwrap()
+    };
+    let a = make("one", 240, "live");
+    let overlap = |s: SongItem| dj_overlap(Some(&a), Some(&s));
+    assert_eq!(overlap(make("two", 250, "live")), 0.0);
+    assert_eq!(overlap(make("intro", 12, "new")), 0.0);
+    assert!(overlap(make("short", 40, "new")) < overlap(make("long", 190, "new")));
+    assert_eq!(overlap(make("long", 190, "new")), 4.5);
+}
+
 // the next song's stream is asked for this long before the current one ends (plus the crossfade)
 const PREFETCH_LEAD: f64 = 30.0;
 
@@ -94,6 +121,7 @@ pub(crate) struct PlayQueue {
     // One automatic restart if the connection fails after decoding has begun.
     retried_transfer: bool,
     pub want_next: Option<String>,
+    warmed: [Option<(String, bool)>; 3],
     // the song the player has been handed to follow on by itself
     pub queued_id: Option<String>,
     pub radio: Option<Radio>,
@@ -781,11 +809,22 @@ impl Shell {
             }
             self.toast("Sleep timer finished. Playback paused.".into());
         }
-        // the steered phone plays and scrobbles for itself, and nothing here is playing meanwhile
+        // Steering mirrors the phone's presence only, not a second listen or scrobble.
         if self.steer.is_some() {
+            let remote = self.link_state.as_ref().and_then(|s| s.remote.as_ref()).filter(|r| r.reachable);
+            self.integrations.presence(&self.backend, &self.settings, remote.and_then(|r| r.song.as_ref()),
+                remote.map_or(0.0, super::steer::position), remote.map_or(0.0, |r| r.duration),
+                remote.is_some_and(|r| r.playing), now);
             return;
         }
-        self.player.set_crossfade(if self.repeat != REPEAT_OFF || self.sleep_timer.is_end_of_song() { 0.0 } else { crossfade_secs(&self.settings) });
+        let fade = if self.repeat != REPEAT_OFF || self.sleep_timer.is_end_of_song() {
+            0.0
+        } else if super::settings_prefs::pref_str(&self.settings, &["playback", "transition"], "gapless") == "dj" {
+            dj_overlap(self.current.as_ref(), self.queue.get(self.index + 1))
+        } else {
+            crossfade_secs(&self.settings)
+        };
+        self.player.set_crossfade(fade);
         if let Some(message) = self.player.error() {
             if self.reported.as_deref() != Some(message.as_str()) {
                 self.reported = Some(message.clone());
@@ -859,6 +898,20 @@ impl Shell {
 
     // the next song's stream is fetched while this one still has a while to go, so it can fade in (or follow with no gap)
     fn prefetch_next(&mut self) {
+        // Resolve only the prefixes early. The decoder still opens just the immediate next
+        // track at its usual lead time. Share the resolver with taps and pointer hover.
+        if self.player.has_song() && self.player.position() >= 0.35
+            && self.play.want_now.is_none() && self.repeat == REPEAT_OFF
+            && !self.sleep_timer.is_end_of_song() && !pref_bool(&self.settings, &["behavior", "dataSaver"], false)
+        {
+            let high = high_quality_stream(&self.settings);
+            for (offset, slot) in self.play.warmed.iter_mut().enumerate() {
+                let Some(song) = self.queue.get(self.index + offset + 1) else { *slot = None; continue };
+                if slot.as_ref().is_some_and(|(id, tier)| *id == song.id && *tier == high) { continue; }
+                *slot = Some((song.id.clone(), high));
+                self.backend.prefetch(song, high);
+            }
+        }
         let next_song = self.queue.get(self.index + 1).cloned();
         let next = next_song.as_ref().map(|s| s.id.clone());
         let direct_next = next_song.as_ref().is_some_and(|s| s.source.as_deref() == Some("direct"));

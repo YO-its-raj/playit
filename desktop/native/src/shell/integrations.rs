@@ -37,6 +37,7 @@ pub(crate) struct Integrations {
     // what discord was last told, and when, so it's only told again when something changed
     presence: Option<(String, bool, i64)>,
     presence_at: f32,
+    presence_client: String,
     pub last_error: Option<String>,
 }
 
@@ -111,8 +112,17 @@ impl Integrations {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn presence(&mut self, backend: &Backend, settings: &AppSettings, song: Option<&SongItem>, position: f64, duration: f64, playing: bool, now: f32) {
-        let on = pref_bool(settings, &["integrations", "discord", "enabled"], true);
+    pub(super) fn presence(&mut self, backend: &Backend, settings: &AppSettings, song: Option<&SongItem>, position: f64, duration: f64, playing: bool, now: f32) {
+        let id = pref_str(settings, &["integrations", "discord", "clientId"], option_env!("DISCORD_CLIENT_ID").unwrap_or("")).trim();
+        let on = pref_bool(settings, &["integrations", "discord", "enabled"], false)
+            && (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
+        let client = if on { id } else { "" };
+        if self.presence_client != client {
+            self.presence = None;
+            self.presence_client = client.to_owned();
+            backend.presence(None);
+            backend.discord_client(client.to_owned());
+        }
         let clear_on_pause = pref_bool(settings, &["integrations", "discord", "clearOnPause"], false);
         let wanted = song.filter(|_| on && (playing || !clear_on_pause));
         let Some(song) = wanted else {
@@ -130,10 +140,6 @@ impl Integrations {
         }
         self.presence = Some((song.id.clone(), playing, start));
         self.presence_at = now;
-        let client = pref_str(settings, &["integrations", "discord", "clientId"], "").trim().to_string();
-        if !client.is_empty() {
-            backend.discord_client(client);
-        }
         backend.presence(Some(activity(settings, song, position, duration, playing)));
     }
 }
@@ -153,15 +159,17 @@ pub(crate) fn activity(settings: &AppSettings, song: &SongItem, position: f64, d
     };
     let mut buttons = Vec::new();
     if pref_bool(settings, &["integrations", "discord", "buttons"], true) {
-        buttons.push(("Listen on YouTube Music".to_string(), format!("https://music.youtube.com/watch?v={}", song.id)));
-        buttons.push(("Get Mochy".to_string(), GITHUB_URL.to_string()));
+        if song.source.is_none() && song.id.len() == 11 && song.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+            buttons.push(("Listen on YouTube Music".to_string(), format!("https://music.youtube.com/watch?v={}", song.id)));
+        }
+        buttons.push(("Get Playit".to_string(), "https://github.com/YO-its-raj/playit".into()));
     }
     let cover = song.thumbnail.trim();
     Activity {
         kind: if listening { 2 } else { 0 },
         details: text("details", "{name}", 128),
         state: text("state", "{artist}", 128),
-        large_image: (cover.starts_with("https://")).then(|| cover.to_string()),
+        large_image: (cover.starts_with("https://i.ytimg.com/") || cover.starts_with("https://lh3.googleusercontent.com/")).then(|| cover.to_string()),
         large_text: text("largeText", "{album}", 128),
         small_image: None,
         small_text: None,

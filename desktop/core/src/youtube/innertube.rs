@@ -1261,13 +1261,12 @@ impl InnerTube {
             if attempt == 0 {
                 initial_visitor = self.own_visitor_ids.read().await.get(client.name).cloned();
             }
-            let mut candidate = self.pick_stream(&response, client, prefer_high_quality, tier, video_id, port, false);
-            let mut tried_hls = false;
+            let mut candidate = self.pick_stream(&response, client, prefer_high_quality, tier, video_id, port, None);
+            let mut tried_alternate = false;
             let info = loop {
                 // Use the audio-only VOD rendition supplied with this exact recording
                 // if direct byte ranges aren't available. Try it once per answer.
-                if !tried_hls && candidate.as_ref().is_none_or(|(info, _, _)| info.codec != "AAC") {
-                    tried_hls = true;
+                if candidate.is_none() {
                     if let Ok(Some(info)) = tokio::time::timeout(
                         Duration::from_secs(8), super::hls::resolve(&response, client)
                     ).await {
@@ -1292,9 +1291,14 @@ impl InnerTube {
                     Err(part) => reasons.push(format!("{} {}: couldn't verify the {part} of the song", client.name, info.codec)),
                 }
                 retry_range |= attempt == 0;
-                // The same player response may still have playable WebM audio.
-                if info.codec != "AAC" { break None; }
-                candidate = self.pick_stream(&response, client, prefer_high_quality, tier, video_id, port, true);
+                // Verify at most one alternate codec before falling back to the VOD rendition.
+                candidate = if tried_alternate {
+                    None
+                } else {
+                    tried_alternate = true;
+                    let other = if info.codec == "AAC" { "audio/webm" } else { "audio/mp4" };
+                    self.pick_stream(&response, client, prefer_high_quality, tier, video_id, port, Some(other))
+                };
             };
             let Some(info) = info else { continue };
             // prune expired links and cap the cache so long sessions never pile up stream entries
@@ -1458,7 +1462,7 @@ impl InnerTube {
         tier: &str,
         video_id: &str,
         proxy_port: u16,
-        opus_only: bool,
+        container: Option<&str>,
     ) -> Option<(StreamInfo, Option<u64>, Option<u64>)> {
         let streaming = response.get("streamingData");
         let lifetime = streaming.get("expiresInSeconds").int().unwrap_or(21_540);
@@ -1480,12 +1484,12 @@ impl InnerTube {
             .filter(|f| {
                 let mime = f.get("mimeType").string().unwrap_or_default();
                 supported_audio_mime(&mime)
-                    && (!opus_only || mime.starts_with("audio/webm"))
+                    && container.is_none_or(|kind| mime.starts_with(kind))
                     && f.get("url").string().is_some()
             })
             .collect();
 
-        // aac in mp4 wins whenever there is one, and webm opus is only the fallback for a client that offers no mp4
+        // Preserve the existing low/medium tiers. High ranks both supported containers together.
         audio.sort_by_key(|f| {
             let is_mp4 = f
                 .get("mimeType")
@@ -1518,7 +1522,7 @@ impl InnerTube {
             }
             _ => {
                 if prefer_high_quality || tier == "high" || tier == "auto" {
-                    audio.last().copied()
+                    audio.iter().copied().max_by_key(|f| quality_rank(f))
                 } else {
                     audio
                         .iter()
@@ -2092,6 +2096,17 @@ fn patched_init(codec: &str, prefix: &[u8], init_end: Option<u64>) -> Option<Vec
 }
 
 // Only what the decoder opens, since YouTube also lists HE-AAC and Dolby tracks.
+// Reject neither mono archives nor unknown rates, but prefer full-band stereo
+// when a supported alternative exists. Never rank a file by the extension alone.
+fn quality_rank(format: &Json) -> (bool, bool, i64, bool) {
+    let rate = format.get("audioSampleRate").int().unwrap_or(0);
+    let channels = format.get("audioChannels").int().unwrap_or(2);
+    let bitrate = format.get("averageBitrate").int().filter(|&br| br > 0)
+        .or_else(|| format.get("bitrate").int()).unwrap_or(0);
+    let opus = format.get("mimeType").string().is_some_and(|mime| mime.starts_with("audio/webm"));
+    (rate == 0 || rate >= 44_100, channels >= 2, bitrate, opus)
+}
+
 fn supported_audio_mime(mime: &str) -> bool {
     let lower = mime.to_ascii_lowercase();
     let codecs = lower.split_once("codecs=").map(|(_, c)| c.trim_matches(['\'', '"', ' ']).to_string());
@@ -2105,7 +2120,18 @@ fn supported_audio_mime(mime: &str) -> bool {
 
 #[cfg(test)]
 mod stream_format_tests {
-    use super::supported_audio_mime;
+    use super::{Json, quality_rank, supported_audio_mime};
+
+    #[test]
+    fn quality_uses_the_actual_audio_rendition() {
+        let rank = |mime: &str, br: i64, rate: i64| quality_rank(&Json(serde_json::json!({
+            "mimeType": mime, "bitrate": br, "audioSampleRate": rate
+        })));
+        let opus = rank("audio/webm", 160000, 48000);
+        assert!(opus > rank("audio/mp4", 128000, 44100));
+        assert!(opus < rank("audio/mp4", 256000, 44100));
+        assert!(opus > rank("audio/mp4", 192000, 22050));
+    }
 
     #[test]
     fn only_selects_streams_the_decoder_opens() {

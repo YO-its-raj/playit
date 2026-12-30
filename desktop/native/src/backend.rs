@@ -627,7 +627,13 @@ impl Backend {
                                     }
                                     Some(Reply::Home(feed))
                                 }
-                                Request::Recommend { .. } => None,
+                                Request::Recommend { hide_explicit } => {
+                                    let settings = library.get_settings().await;
+                                    if settings.prefs.pointer("/behavior/dataSaver").and_then(Value::as_bool) != Some(true) {
+                                        recommend(&recommender, &library, hide_explicit, &outgoing, &wake).await;
+                                    }
+                                    None
+                                },
                                 Request::Image { key, url, width, height, blur, fit } => {
     let _permit = image_gate.acquire_owned().await.ok();
     let bytes = if let Some(id) = url.strip_prefix("local-art:") {
@@ -1754,15 +1760,15 @@ impl Backend {
 
     // discord's status lives on its own thread, these only pass a wish along
     pub fn presence(&self, activity: Option<Activity>) {
-        let _ = activity; // Remote presence disabled.
+        self.discord.set(activity);
     }
 
     pub fn discord_client(&self, id: String) {
-        let _ = id; // Remote presence disabled.
+        self.discord.set_client_id(id);
     }
 
     pub fn discord_status(&self) -> DiscordStatus {
-        DiscordStatus::Off
+        self.discord.status()
     }
 
     // everything that's landed since the last frame

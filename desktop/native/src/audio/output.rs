@@ -86,6 +86,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
     let mut level = 0.0f32;
     let mut gain = 1.0f32;
     let mut equalizer = super::eq::Equalizer::new(rate, channels);
+    let mut peaks = PeakGuard::new(rate);
     // frames taken out of the ring since it was made, played or dropped, matching the decoder's count of frames put in
     let mut consumed: u64 = 0;
     let mut source_phase = 0.0_f64;
@@ -176,6 +177,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
             chunk.commit(taken as usize * ch);
         }
         equalizer.process(&shared.eq, &mut out[..n]);
+        peaks.process(&mut out[..n], channels);
         out[n..].fill(0.0);
         gain = target_gain;
         // the next song starts somewhere in these frames, and from there on the position counts it
@@ -205,4 +207,59 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
     stream.play().map_err(|e| refused(device, "start", e, "Couldn't start the sound output. Check your speakers or headphones."))?;
     let device_name = device.description().ok().map(|d| d.name().to_string());
     Ok(Output { _stream: stream, rate, channels, device: device.id().ok(), device_name })
+}
+
+// Frame-linked limiter at the final float output, including resampling and
+// equal-power transitions. No allocations, locks or extra callback of latency.
+struct PeakGuard {
+    gain: f32,
+    hold: u32,
+    held: u32,
+    release: f32,
+}
+
+impl PeakGuard {
+    fn new(rate: u32) -> Self {
+        Self { gain: 1.0, hold: rate / 40, held: 0, release: 1.0 - (-1.0 / (0.12 * rate.max(1) as f32)).exp() }
+    }
+
+    fn process(&mut self, samples: &mut [f32], channels: usize) {
+        for frame in samples.chunks_exact_mut(channels) {
+            let mut peak = 0.0f32;
+            for v in frame.iter_mut() {
+                if !v.is_finite() { *v = 0.0; }
+                peak = peak.max(v.abs());
+            }
+            if peak * self.gain > 1.0 {
+                self.gain = 0.98 / peak;
+                self.held = self.hold;
+            } else if self.held > 0 {
+                self.held -= 1;
+            } else if self.gain < 1.0 {
+                let next = self.gain + self.release * (1.0 - self.gain);
+                let next = if next > 0.9995 { 1.0 } else { next };
+                if peak * next <= 1.0 { self.gain = next; }
+            }
+            if self.gain != 1.0 {
+                for v in frame { *v *= self.gain; }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod output_peak_tests {
+    use super::PeakGuard;
+
+    #[test]
+    fn unity_is_transparent_and_overloads_stay_linked() {
+        let mut guard = PeakGuard::new(48000);
+        let mut frames = [1.0, -0.25, 2.0, -0.5, 0.0, f32::NAN];
+        guard.process(&mut frames, 2);
+        assert_eq!(frames, [1.0, -0.25, 0.98, -0.245, 0.0, 0.0]);
+        for _ in 0..1200 { guard.process(&mut [0.5, 0.5], 2); }
+        assert!(guard.gain <= 0.491);
+        for _ in 0..96000 { guard.process(&mut [0.5, 0.5], 2); }
+        assert_eq!(guard.gain, 1.0);
+    }
 }
