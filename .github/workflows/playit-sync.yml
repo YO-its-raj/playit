@@ -15,9 +15,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Fetch the exact Playit source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub uses 64-character commit IDs for this repository.
+          if [[ "$GITHUB_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            git init --object-format=sha256 -q
+          else
+            git init -q
+          fi
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if git -c protocol.version=2 fetch --depth=1 --no-tags origin refs/heads/main &&
+             test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"; then
+            git checkout --detach "$GITHUB_SHA"
+          else
+            curl -fLsS --proto '=https' --retry 3 "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+              tar -xz --strip-components=1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
