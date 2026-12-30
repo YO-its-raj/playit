@@ -4,16 +4,20 @@ Playit lets you customize the player, follow synced lyrics and keep your music l
 
 | Platform | Download | Source and build guide |
 | --- | --- | --- |
-| Android ARM64 | [Playit Studio APK](https://github.com/YO-its-raj/playit/releases/tag/android-studio-compatible) | [Kotlin and Jetpack Compose](app/src/main/) · [Android build](MUSIC-STYLES.md#build-the-android-app) |
+| Android ARM64 · Wi-Fi sync | [Playit Sync APK](https://github.com/YO-its-raj/playit/releases/tag/android-playit-sync-preview) | [Connect screen](app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/devices/) · [Cloud build](.github/workflows/playit-sync.yml) |
+| Android ARM64 · Original app | [Playit Studio APK](https://github.com/YO-its-raj/playit/releases/tag/android-studio-compatible) | [Kotlin and Jetpack Compose](app/src/main/) · [Android build](MUSIC-STYLES.md#build-the-android-app) |
 | Windows x64 | [Wi-Fi sync preview](https://github.com/YO-its-raj/playit/releases/tag/desktop-wifi-sync-preview) | [Native Rust app](desktop/native/src/) · [Windows build](desktop/README.md#playit-build-and-checks) |
+
+**Playit Sync installs as a separate app.** Keep your original Playit installed. The new preview starts with its own library. For a local build, add `-PplayitSyncPreview=true` to the [Android build command](MUSIC-STYLES.md#build-the-android-app). Local builds use your own signing key.
 
 Already using the first Android release? Use the Studio APK above for the original signing key. This branch includes the [audio quality changes](https://github.com/YO-its-raj/playit/releases/tag/android-audio-52692311205-1). That separate preview uses a different signing key. Keep your existing installation if Android reports a signature mismatch.
 
 ## Pair your phone and PC
 
 1. Open both apps on the same trusted private Wi-Fi. In the Windows preview, go to **Settings → Device integration → Pair a device**.
-2. In Playit on Android, open **Connect → Add more devices here**. Select the PC and enter the six digits shown on Windows. If it is missing, use the address displayed under the code.
-3. Keep both apps running. Likes, playlists and listening history sync automatically. Use **Sync library** to refresh manually. Review permissions on each device to enable remote playback or local file streaming.
+2. In **Playit Sync** on Android, tap **Connect** beside the profile picture at the top of Home. You can also long-press the app icon and choose **Connect** on supported launchers. Allow local network access if prompted.
+3. Select your PC and enter the six digits shown on Windows. If the PC is missing, choose **Enter PC address and code** and use the address below the Windows code. In the older Studio build, swipe the Home shortcut row to **Connect → Add more devices here**.
+4. Keep both apps running. Likes, playlists and listening history sync automatically. Use **Sync library** to refresh manually. Review permissions on each device to enable remote playback or local file streaming.
 
 Only pair devices you trust. The local connection uses authenticated HTTP. Profile information and library data may be visible to others on the network. Read [what gets shared and how to unlink](desktop/NOTICE-PLAYIT.md#playit-wi-fi-sync).
 
