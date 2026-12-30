@@ -25,6 +25,8 @@ fun releaseSecret(name: String): String? = localProperties.getProperty(name) ?: 
 val releaseKeystore = file("keystore/release.keystore")
 val hasReleaseSigning = releaseKeystore.exists() && listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { releaseSecret(it) != null }
 
+val playitSyncPreview = providers.gradleProperty("playitSyncPreview").orNull == "true"
+
 extensions.configure<ApplicationExtension> {
     namespace = "com.mochyy.mochymusic"
     compileSdk = 37
@@ -202,6 +204,9 @@ extensions.configure<ApplicationExtension> {
     }
 
     sourceSets {
+        if (playitSyncPreview) {
+            maybeCreate("arm64FossDebug").res.directories.add("src/syncPreview/res")
+        }
         getByName("fdroid") {
             java.directories.add("src/foss/kotlin")
             res.directories.add("src/foss/res")
@@ -257,7 +262,7 @@ extensions.configure<ApplicationExtension> {
             externalNativeBuild { cmake { arguments += "-DSTORE_GUARD_SIGNED=ON" } }
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = if (playitSyncPreview) ".sync" else ".debug"
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
         }

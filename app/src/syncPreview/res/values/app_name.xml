@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Playit Sync</string>
+    <string name="playit_connect_shortcut">Connect</string>
+</resources>

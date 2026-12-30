@@ -1,7 +1,7 @@
 package com.mochyy.mochymusic.ui.screens
 
 import android.widget.Toast
-import com.mochyy.mochymusic.ui.screens.devices.showDeviceIntegration
+import com.mochyy.mochymusic.ui.screens.devices.openPlayitConnect
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -36,14 +36,32 @@ import kotlinx.coroutines.*
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
+// Independent of player binding, the selected feed filter and the scrolling shortcuts.
+@Composable
+internal fun PlayitConnectButton() {
+    val devices = com.mochyy.mochymusic.ui.screens.devices.rememberDevicesLink()
+    val sheets = com.mochyy.mochymusic.ui.component.LocalZoomOutOverlayState.current
+    Box(
+        Modifier.padding(end = 8.dp).height(48.dp).widthIn(max = 108.dp)
+            .clip(CircleShape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { sheets.openPlayitConnect(devices) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "Connect", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.background(Color(0xFF183C32), CircleShape)
+                .border(1.dp, Color(0xFF57CE9D), CircleShape).padding(horizontal = 13.dp, vertical = 8.dp),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayitHub(nav: NavController) {
     val connection = LocalPlayerConnection.current ?: return
     val ctx = LocalContext.current
     val db = LocalDatabase.current
-    val devices = com.mochyy.mochymusic.ui.screens.devices.rememberDevicesLink()
-    val popups = com.mochyy.mochymusic.ui.component.LocalZoomOutOverlayState.current
     val scope = rememberCoroutineScope()
     val look = LocalMusicLook.current
     var sheet by remember { mutableStateOf("") }
@@ -94,7 +112,6 @@ internal fun PlayitHub(nav: NavController) {
             HubChip("Queues") { sheet = "queues" }
             HubChip("Jam") { nav.navigate("together?local=true") }
             HubChip("Sound") { sheet = "audio" }
-            HubChip("Connect") { popups.showDeviceIntegration(devices) }
             HubChip("Accounts") { nav.navigate("import_providers") }
         }
     }

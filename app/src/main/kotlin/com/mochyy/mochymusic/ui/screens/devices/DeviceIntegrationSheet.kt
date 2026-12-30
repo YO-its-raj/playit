@@ -77,6 +77,11 @@ fun PopupSheetState.showDeviceIntegration(link: DevicesLink) {
     }
 }
 
+// New users go straight to pairing. Returning users get their devices and permissions.
+internal fun PopupSheetState.openPlayitConnect(link: DevicesLink) {
+    if (link.host.devices.value.isEmpty()) showAddDevice(link) else showDeviceIntegration(link)
+}
+
 // opens the sheet whenever requests goes up, for the link's notification
 @Composable
 fun DeviceIntegrationOpener(requests: Int) {
@@ -84,7 +89,7 @@ fun DeviceIntegrationOpener(requests: Int) {
     val sheets = LocalZoomOutOverlayState.current
     val link = rememberDevicesLink()
     LaunchedEffect(requests) {
-        sheets.showDeviceIntegration(link)
+        sheets.openPlayitConnect(link)
     }
 }
 

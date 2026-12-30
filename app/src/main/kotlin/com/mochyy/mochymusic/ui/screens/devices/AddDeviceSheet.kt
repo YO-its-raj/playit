@@ -64,6 +64,7 @@ import com.mochyy.mochymusic.link.discoverPeers
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.component.TopToaster
+import com.mochyy.mochymusic.ui.screens.update.SheetPrimaryButton
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
@@ -84,6 +85,31 @@ fun PopupSheetState.showAddDevice(link: DevicesLink) {
 @Composable
 private fun ColumnScope.AddDeviceContent(link: DevicesLink, sheets: PopupSheetState) {
     val context = LocalContext.current
+    // Home can open this sheet before the device manager requests network access.
+    var allowed by remember { mutableStateOf(com.mochyy.mochymusic.link.LocalNetworkAccess.granted(context)) }
+    if (!allowed) {
+        com.mochyy.mochymusic.link.AskForLocalNetwork(onGranted = { allowed = true })
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(lifecycle) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    allowed = com.mochyy.mochymusic.link.LocalNetworkAccess.granted(context)
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        Column(Modifier.fillMaxWidth().padding(top = sheetHandleRoom(), bottom = 24.dp)) {
+            SheetTitle("Connect")
+            Text("Allow local network access to find your computer on Wi-Fi.", color = Muted,
+                modifier = Modifier.padding(vertical = 16.dp))
+            SheetPrimaryButton("Open app settings", onClick = {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", context.packageName, null)))
+            })
+        }
+        return
+    }
     val code by link.pairing.code.collectAsState()
     val devices by link.host.devices.collectAsState()
     // devices only show up here while their own pairing screen is open, so the list is live
@@ -106,23 +132,14 @@ private fun ColumnScope.AddDeviceContent(link: DevicesLink, sheets: PopupSheetSt
     }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = sheetHandleRoom())) {
-        SheetTitle(stringResource(R.string.devices_add_title))
-        Spacer(Modifier.height(14.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(112.dp)
-                .clip(CardShape)
-                .background(MenuRowSurface),
-        ) {
-            LinkPicture(Modifier.fillMaxSize(), scale = 1.55f)
-        }
-
+        SheetTitle("Connect")
+        Text(
+            "On your PC, open Playit → Settings → Device integration → Pair a device. Use the same private Wi-Fi, then choose your PC and enter its six-digit code.",
+            color = Muted, fontFamily = InterFontFamily, fontSize = 14.sp, lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 14.dp),
+        )
+        SheetPrimaryButton("Enter PC address and code", onClick = { sheets.showPairCode(link, null) })
         Spacer(Modifier.height(18.dp))
-        GroupLabel(stringResource(R.string.devices_pairing_code))
-        PairingCodeBlock(code)
-
-        Spacer(Modifier.height(20.dp))
         GroupLabel(stringResource(R.string.devices_detected))
         if (detected.isEmpty()) {
             LookingRow()
@@ -148,19 +165,9 @@ private fun ColumnScope.AddDeviceContent(link: DevicesLink, sheets: PopupSheetSt
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp),
             )
         }
-        // for a wi-fi that hides devices from each other: the tv shows its address under the code
-        Text(
-            stringResource(R.string.tv_pair_sheet_by_address),
-            fontFamily = InterFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
-            color = Muted,
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .clip(CircleShape)
-                .clickable { sheets.showPairCode(link, null) }
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-        )
+        Spacer(Modifier.height(20.dp))
+        GroupLabel(stringResource(R.string.devices_pairing_code))
+        PairingCodeBlock(code)
         Spacer(Modifier.height(12.dp))
     }
 }

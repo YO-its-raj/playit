@@ -1,0 +1,76 @@
+name: Playit Sync Android ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/playit-sync.yml']
+permissions:
+  contents: read
+concurrency:
+  group: playit-sync-android
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'YO-its-raj/playit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) >/dev/null
+          "$sdkmanager" --install 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
+
+      - name: Compile, test audio selection and assemble ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          chmod +x gradlew
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Playit Android Preview,O=Playit,C=IN" \
+              -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android
+          fi
+          ./gradlew -PplayitSyncPreview=true -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            :app:compileArm64FossDebugKotlin :app:assembleArm64FossDebug \
+            :app:testArm64FossDebugUnitTest --tests 'com.mochyy.mochymusic.playback.StreamCacheQualityTest'
+          cp app/build/outputs/apk/arm64Foss/debug/app-arm64-foss-debug.apk out/Playit-Sync-arm64.apk
+          cp app/build/test-results/testArm64FossDebugUnitTest/TEST-com.mochyy.mochymusic.playback.StreamCacheQualityTest.xml out/quality-tests.xml
+
+      - name: Verify application, architecture and signing certificate
+        working-directory: out
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=Playit-Sync-arm64.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > certificate.txt
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.mochy.mochymusic.sync'" badging.txt
+          grep -Fx "application-label:'Playit Sync'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          "$tools/aapt2" dump xmltree "$apk" --file res/xml/shortcuts.xml > shortcuts.txt
+          grep -F "com.mochyy.mochymusic.action.TV_LINK" shortcuts.txt
+          grep -F "com.mochy.mochymusic.sync" shortcuts.txt
+          sha256sum *.apk > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playit-sync-arm64
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
