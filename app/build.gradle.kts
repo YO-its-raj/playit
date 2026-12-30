@@ -20,11 +20,12 @@ plugins {
     alias(libs.plugins.protobufPlugin)
 }
 
-// the release key's passwords sit in local.properties on this mac and in env vars on ci, without them release falls back to the debug key
+// Unsigned builds are signed offline. A release must never fall back to a debug key.
 fun releaseSecret(name: String): String? = localProperties.getProperty(name) ?: System.getenv(name)
 val releaseKeystore = file("keystore/release.keystore")
 val hasReleaseSigning = releaseKeystore.exists() && listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { releaseSecret(it) != null }
 
+val playitSyncRelease = providers.gradleProperty("playitSyncRelease").orNull == "true"
 val playitSyncPreview = providers.gradleProperty("playitSyncPreview").orNull == "true"
 
 extensions.configure<ApplicationExtension> {
@@ -37,8 +38,8 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.mochy.mochymusic"
         minSdk = 24
         targetSdk = 37
-        versionCode = 84
-        versionName = "10.3.1 build#1324"
+        versionCode = 85
+        versionName = "10.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -117,13 +118,9 @@ extensions.configure<ApplicationExtension> {
             }
         }
 
-        // libre.fm the same way, it takes any 32 character key and never checks the secret, so a build without its own like a fork or a ci run with no secrets gets one made from the app id instead of losing libre.fm
-        fun libreFmStandIn(name: String) = MessageDigest.getInstance("MD5")
-            .digest("$applicationId.librefm.$name".toByteArray()).joinToString("") { "%02x".format(it) }
-        val libreFmKey = localProperties.getProperty("LIBREFM_API_KEY")
-            ?: System.getenv("LIBREFM_API_KEY")?.takeIf { it.isNotEmpty() } ?: libreFmStandIn("key")
-        val libreFmSecret = localProperties.getProperty("LIBREFM_SECRET")
-            ?: System.getenv("LIBREFM_SECRET")?.takeIf { it.isNotEmpty() } ?: libreFmStandIn("secret")
+        // Unconfigured integrations get no synthetic credentials.
+        val libreFmKey = releaseSecret("LIBREFM_API_KEY").orEmpty()
+        val libreFmSecret = releaseSecret("LIBREFM_SECRET").orEmpty()
         buildConfigField("String", "LIBREFM_API_KEY", "\"$libreFmKey\"")
         buildConfigField("String", "LIBREFM_SECRET", "\"$libreFmSecret\"")
 
@@ -204,6 +201,9 @@ extensions.configure<ApplicationExtension> {
     }
 
     sourceSets {
+        if (playitSyncRelease) {
+            getByName("release").res.directories.add("src/syncPreview/res")
+        }
         if (playitSyncPreview) {
             maybeCreate("arm64FossDebug").res.directories.add("src/syncPreview/res")
         }
@@ -252,12 +252,8 @@ extensions.configure<ApplicationExtension> {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // a fork or a ci run without the key still gets a release build, signed with the debug key
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            if (playitSyncRelease) applicationIdSuffix = ".sync"
+            signingConfig = if (!playitSyncRelease && hasReleaseSigning) signingConfigs.getByName("release") else null
             // only this build type carries the release key, so only its store guard insists on the release id and certificate
             externalNativeBuild { cmake { arguments += "-DSTORE_GUARD_SIGNED=ON" } }
         }
