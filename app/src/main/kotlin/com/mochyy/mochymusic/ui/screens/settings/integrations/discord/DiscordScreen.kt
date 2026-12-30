@@ -131,10 +131,11 @@ fun DiscordScreen(
         ) {
             IntegrationPageSubtitle(stringResource(R.string.discord_subtitle_rich_presence))
             if (!viewModel.isConfigured) {
-                IntegrationPageSubtitle("Use Discord on Windows. Pair your phone, enable Remote control, then choose Control on the PC. In Playit for Windows, open Settings → Integrations → Discord and enter your Discord Application ID.")
+                IntegrationPageSubtitle("Open Discord Desktop on your PC. In Playit for Windows, turn on Settings → Integrations → Discord → Show on my profile. Pair this phone, enable Remote control and select Control on the PC to share the songs you play here.")
                 androidx.compose.material3.Button(onClick = { sheets.openPlayitConnect(link) }) {
                     androidx.compose.material3.Text("Connect to PC")
                 }
+                return@SubSettingsScaffold
             }
             DiscordToggleCard(
                 checked = settings.enabled,
@@ -173,7 +174,7 @@ fun DiscordScreen(
         }
 
         DiscordFloatingPreview(
-            visible = previewHidden,
+            visible = viewModel.isConfigured && previewHidden,
             track = track,
             settings = settings,
             modifier = Modifier
