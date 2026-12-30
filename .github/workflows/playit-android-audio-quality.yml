@@ -320,6 +320,12 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Playit Android Preview,O=Playit,C=IN" \
+              -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android
+          fi
           ./gradlew -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 \
             -Pkotlin.compiler.execution.strategy=in-process \
             :app:compileArm64FossDebugKotlin :app:assembleArm64FossDebug \
