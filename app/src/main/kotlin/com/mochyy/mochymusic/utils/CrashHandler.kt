@@ -20,10 +20,12 @@ class CrashHandler private constructor(
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
         try {
-            val crashLog = sanitizeCrashLog(buildCrashLog(throwable))
-            Timber.e("App crashed:\n%s", crashLog)
-            // timber isn't planted in release builds and the process is killed right after, so without this a release crash left nothing behind at all, log e is kept by r8
-            android.util.Log.e("MochyCrash", crashLog)
+            // Production exceptions can contain signed URLs, media paths or account data.
+            val crashLog = if (BuildConfig.DEBUG) {
+                sanitizeCrashLog(buildCrashLog(throwable)).also { Timber.e("App crashed: %s", it) }
+            } else {
+                "Playit " + BuildConfig.VERSION_CODE + " · " + throwable.javaClass.name
+            }
             // and on the phone since logcat has long moved on by the time a crash gets looked at, read it back with adb shell run as the package cat files last crash txt
             runCatching { java.io.File(applicationContext.filesDir, LAST_CRASH_FILE).writeText(crashLog) }
 

@@ -65,8 +65,7 @@ class EQProfileRepository @Inject constructor(
                 val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
                 _activeProfile.value = loadedProfiles.find { it.id == activeId }
             }
-        } catch (e: Exception) {
-            println("Error loading EQ profiles: ${e.message}")
+        } catch (_: Exception) {
             _profiles.value = emptyList()
             _activeProfile.value = null
         }

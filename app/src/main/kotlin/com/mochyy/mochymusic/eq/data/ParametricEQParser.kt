@@ -82,9 +82,7 @@ object ParametricEQParser {
                 gain = gain,
                 q = q
             )
-        } catch (e: Exception) {
-            println("Warning: Failed to parse filter line: $line")
-            println("Error: ${e.message}")
+        } catch (_: Exception) {
             return null
         }
     }

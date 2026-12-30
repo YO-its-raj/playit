@@ -211,10 +211,13 @@ extensions.configure<ApplicationExtension> {
             java.directories.add("src/foss/kotlin")
             res.directories.add("src/foss/res")
         }
+        getByName("debug").java.directories.add("src/driveBackup/kotlin")
+        getByName("debug").kotlin.directories.add("src/driveBackup/kotlin")
         listOf("release", "profileable", "fast").forEach { buildType ->
             maybeCreate(buildType).apply {
-                java.directories.add("src/noDriveBackup/kotlin")
-                kotlin.directories.add("src/noDriveBackup/kotlin")
+                val drive = if (playitSyncRelease && buildType == "release") "driveBackup" else "noDriveBackup"
+                java.directories.add("src/$drive/kotlin")
+                kotlin.directories.add("src/$drive/kotlin")
             }
         }
     }
@@ -439,6 +442,9 @@ dependencies {
     // tooling must not ship in release since it pulls in the inspector which keeps composition inspection tables reachable, nothing in main imports it and there are no previews so debug only costs us nothing
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
+    if (playitSyncRelease) {
+        add("releaseImplementation", "com.google.android.gms:play-services-auth:22.0.0")
+    }
     implementation("com.mochyy.mochymusic:google-drive-backup")
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)

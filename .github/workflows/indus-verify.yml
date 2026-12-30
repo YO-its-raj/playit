@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [Lint, Tests]
+        task: [Arm64, Universal, Lint, Tests]
     steps:
       - name: Check out this exact revision
         shell: bash
@@ -46,7 +46,7 @@ jobs:
           TASK: ${{ matrix.task }}
         run: |
           set -euo pipefail
-          opts=(-PplayitSyncRelease=true -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 --no-parallel -Pkotlin.compiler.execution.strategy=in-process)
+          opts=(-PplayitSyncRelease=true -I sdk37.gradle --no-configuration-cache --console=plain --max-workers=2 --no-parallel "-Dorg.gradle.jvmargs=-Xmx9g -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process)
           if [ "$TASK" = Lint ]; then
             ./gradlew "${opts[@]}" :app:lintArm64FossRelease
           elif [ "$TASK" = Tests ]; then
